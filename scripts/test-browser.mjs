@@ -25,8 +25,8 @@ try {
  await ready();
  const status=await page.evaluate(()=>labspaceStatus());
  assert.equal(status.objects,14);
- assert.equal(status.roomPreset,'public-example');
- assert((await page.locator('#roomSizeChip').textContent()).includes('8.00 m × 10.00 m'));
+ assert.equal(status.roomPreset,'r14-original');
+ assert((await page.locator('#roomSizeChip').textContent()).includes('7.58 m × 9.60 m'));
  assert.equal(await page.locator('img').count(),0);
  const gl=await page.locator('#scene').evaluate(c=>({w:c.width,h:c.height,error:c.getContext('webgl').getError()}));
  assert(gl.w>300&&gl.h>300&&gl.error===0);
@@ -53,7 +53,7 @@ try {
  const stream=await download.createReadStream();
  let chunks=[];for await(const c of stream)chunks.push(c);
  const exported=JSON.parse(Buffer.concat(chunks).toString('utf8'));
- assert.equal(exported.version,'public-v1');assert.equal(exported.room.w,8.25);
+ assert.equal(exported.version,'public-v2');assert.equal(exported.room.w,8.25);
  exported.room.w=8.5;
  await page.locator('#fileInput').setInputFiles({name:'layout-roundtrip.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))});
  await page.waitForFunction(()=>document.querySelector('#roomSizeChip').textContent.includes('8.50'));

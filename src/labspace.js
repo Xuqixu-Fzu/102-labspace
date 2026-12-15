@@ -27,7 +27,7 @@ const ZONE_DEFINITIONS = [
   {id:"test",name:"转悬试验区",description:"转向、悬架台架及操作设备"},
   {id:"storage",name:"置物区",description:"三个工具架"}
 ];
-const DEFAULT_ZONE_BY_ID = {"pump-station":"pump","pump-control-cabinet":"pump","steering-rig":"test","suspension-rig":"test","computer-desk":"test","operator-chair":"test","right-upper-box":"test","right-lower-box":"test","aux-control-cabinet":"test","tool-rack-1":"storage","tool-rack-2":"storage","tool-rack-3":"storage","left-wall-fixed-column":"storage"};
+const DEFAULT_ZONE_BY_ID = {"pump-station":"pump","obj-1793671232771-462":"pump","steering-rig":"test","suspension-rig":"test","computer-desk":"test","operator-chair":"test","right-upper-box":"test","right-lower-box":"test","obj-1793600542683-951":"test","tool-rack-1":"storage","tool-rack-2":"storage","tool-rack-3":"storage","left-wall-fixed-column":"storage"};
 function normalizeObjectModelVariant(o){
   if(!o)return o;
   const normalized={...o,clearanceVisible:o.clearanceVisible!==false};
@@ -40,7 +40,7 @@ function normalizeObjectModelVariant(o){
   if(normalized.modelVariant)return normalized;
   const name=String(normalized.name||"");
   const isLegacyControlBench =
-    normalized.id==="pump-control-cabinet" ||
+    normalized.id==="obj-1793671232771-462" ||
     /^新建电气柜（副本）/.test(name);
   normalized.modelVariant=isLegacyControlBench?"control-bench":"standard-cabinet";
   return normalized;
@@ -852,7 +852,7 @@ function requestWalkPointerLock(){
 function startWalkthrough(){
   const selected=document.querySelector('input[name="walkDoor"]:checked');
   const doorIndex=selected?Number(selected.value):0;
-  const doorCenters=demoDoors().map(door=>door.c);
+  const doorCenters=originalLeftDoors().map(door=>door.c);
   const doorZ=doorCenters[Math.max(0,Math.min(1,doorIndex))];
   walkReturnCamera={...camera,target:[...camera.target]};
   walkCollisionCache=new WeakMap();
@@ -2437,20 +2437,91 @@ function drawRoomBox(x,y,z,w,h,d,color,yaw=0,rx=0,rz=0){
 }
 
 // Illustrative openings follow the current public room dimensions.
-function demoDoors(){
-  const span=room.d;
-  return [{c:-span*.22,w:1.25},{c:span*.30,w:1.25}];
+function originalLeftDoors(){return [{c:-2.55,w:1.40},{c:3.58,w:1.40}];}
+
+function getStorageWallElevationGeometry(){
+  const column=objects.find(o=>o.id==="left-wall-fixed-column");
+  const columnWorld=column?roomToWorld(column.x,column.z):[-room.w/2,room.d/2-4.535683041390068];
+  const columnCenterZ=columnWorld[1];
+  const drawingOriginZ=columnCenterZ+2.495;
+  const width=4.59,height=2.66;
+  return {width,height,centerZ:drawingOriginZ-width/2,highZ:drawingOriginZ,lowZ:drawingOriginZ-width};
 }
-function drawLeftDemoWall(wallH,openingHeight,color){
-  const x=-room.w/2;
-  let stop=-room.d/2;
-  for(const door of demoDoors()){
-    const a=door.c-door.w/2,b=door.c+door.w/2;
-    if(a>stop)drawRoomBox(x,wallH/2,(stop+a)/2,.14,wallH,a-stop,color);
-    if(wallH>openingHeight)drawRoomBox(x,(wallH+openingHeight)/2,door.c,.14,wallH-openingHeight,door.w,color);
-    stop=b;
+function drawLeftWallWithStorageBay(wallH,doorHeight,wallColor){
+  const wallX=-room.w/2,doors=originalLeftDoors();
+  const first=doors[0],last=doors[1];
+  const firstStart=first.c-first.w/2,firstEnd=first.c+first.w/2;
+  const lastStart=last.c-last.w/2,lastEnd=last.c+last.w/2;
+  const bay=getStorageWallElevationGeometry();
+
+  // Wall returns outside the two door openings remain at the room's original 4.20 m height.
+  if(firstStart>-room.d/2)
+    drawRoomBox(wallX,wallH/2,(-room.d/2+firstStart)/2,.14,wallH,firstStart+room.d/2,wallColor);
+  if(wallH-doorHeight>.001)
+    drawRoomBox(wallX,(wallH+doorHeight)/2,first.c,.14,wallH-doorHeight,first.w,wallColor);
+
+  // Original storage-wall panel envelope.
+  drawRoomBox(wallX,bay.height/2,bay.centerZ,.14,bay.height,bay.width,wallColor);
+
+  // Short end returns bridge the measured panel to the existing door jambs.
+  if(bay.lowZ>firstEnd+.001)
+    drawRoomBox(wallX,bay.height/2,(firstEnd+bay.lowZ)/2,.14,bay.height,bay.lowZ-firstEnd,wallColor);
+  if(bay.highZ<lastStart-.001)
+    drawRoomBox(wallX,bay.height/2,(bay.highZ+lastStart)/2,.14,bay.height,lastStart-bay.highZ,wallColor);
+
+  // Restore the upper wall above the storage bay.
+  // The 459 × 266 cm dimension describes the storage-wall elevation zone,
+  // not the full room wall height. Continue the wall from 266 cm to the
+  // room's original 420 cm height, between the two existing door openings.
+  const upperWallHeight=Math.max(0,wallH-bay.height);
+  if(upperWallHeight>.001 && lastStart>firstEnd+.001)
+    drawRoomBox(
+      wallX,
+      bay.height+upperWallHeight/2,
+      (firstEnd+lastStart)/2,
+      .14,
+      upperWallHeight,
+      lastStart-firstEnd,
+      wallColor
+    );
+
+  if(wallH-doorHeight>.001)
+    drawRoomBox(wallX,(wallH+doorHeight)/2,last.c,.14,wallH-doorHeight,last.w,wallColor);
+  if(lastEnd<room.d/2)
+    drawRoomBox(wallX,wallH/2,(lastEnd+room.d/2)/2,.14,wallH,room.d/2-lastEnd,wallColor);
+}
+function drawStorageWallFixtures(){
+  // The door-side cutaway hides the left wall; hide its attached fixtures as well.
+  if(!walkMode && Math.sin(camera.yaw)<-.20)return;
+
+  const bay=getStorageWallElevationGeometry();
+  const drawingOriginZ=bay.highZ;
+
+  const wallThickness=.14;
+  const wallInnerFaceX=-room.w/2+wallThickness/2;
+  const blockDepth=.045;
+  const blockCenterX=wallInnerFaceX+blockDepth/2;
+
+  // Box positions in the original renderer: horizontal and vertical offsets in cm.
+  // Horizontal direction is reversed in world Z because this elevation faces the room.
+  const fixtures=[
+    // Larger solid wall fixtures.
+    {x:76,   y:152.5, w:57,   h:43.5, color:"#5d8190"},
+    {x:157,  y:150,   w:44,   h:49.5, color:"#55798a"},
+    {x:307.3,y:147.8, w:42.2, h:26,   color:"#64868e"},
+    // Smaller solid wall fixtures.
+    {x:34,   y:150,   w:14,   h:18,   color:"#c18e4e"},
+    {x:6.7,  y:129.5, w:9.1,  h:9.1,  color:"#d0a45c"},
+    {x:23.3, y:126,   w:44.2, h:14,   color:"#bd9256"},
+    {x:405,  y:125.7, w:20.2, h:14,  color:"#c99b55"},
+    {x:432.3,y:128.2, w:9,    h:8.5,  color:"#b98549"}
+  ];
+
+  for(const f of fixtures){
+    const z=drawingOriginZ-(f.x+f.w/2)/100;
+    const y=(f.y+f.h/2)/100;
+    drawRoomBox(blockCenterX,y,z,blockDepth,f.h/100,f.w/100,f.color);
   }
-  if(stop<room.d/2)drawRoomBox(x,wallH/2,(stop+room.d/2)/2,.14,wallH,room.d/2-stop,color);
 }
 
 function drawRoom(){
@@ -2459,26 +2530,27 @@ function drawRoom(){
   const wallColor="#c4c8c3";
 
   if(walkMode){
-
+    // Room enclosure remains 7.58 × 9.60 × 4.20 m; only the measured storage-wall bay is 4.59 × 2.66 m.
     drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
     drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
     drawRoomBox(0,wallH/2,room.d/2,room.w,wallH,.14,wallColor);
     drawRoomBox(room.w/2,wallH/2,0,.14,wallH,room.d,wallColor);
-    const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.5),wallH);
-    drawLeftDemoWall(wallH,doorHeight,wallColor);
+    const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
+    drawLeftWallWithStorageBay(wallH,doorHeight,wallColor);
     drawRoomBox(0,wallH+.07,0,room.w,.14,room.d,wallColor);
     return;
   }
 
+  // Rear wall kept plain. The left storage-wall bay uses the measured 459 × 266 cm elevation.
   drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
   drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
 
-  const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.5),wallH);
+  const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
   const doorSideView=Math.sin(camera.yaw)<-.20;
   if(!doorSideView){
-    drawLeftDemoWall(wallH,doorHeight,wallColor);
+    drawLeftWallWithStorageBay(wallH,doorHeight,wallColor);
   }else{
-    const wallX=-room.w/2,doors=demoDoors();
+    const wallX=-room.w/2,doors=originalLeftDoors();
     doors.forEach(door=>drawRoomBox(wallX+.04,.025,door.c,.10,.035,door.w,"#c7a56b"));
   }
 
@@ -2953,7 +3025,7 @@ function drawSceneFrame(){
   try{
     resize();updateCamera();
     gl.clearColor(.91,.935,.955,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
-    drawRoom();if(!walkMode)drawGrid();
+    drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();
     objects.forEach(o=>{
       if(!isObjectEffectivelyVisible(o))return;
       try{renderObject(o)}catch(e){
@@ -3604,18 +3676,113 @@ $("#applyRoom").addEventListener("click",()=>{
 });
 $("#focusBtn").addEventListener("click",()=>{const o=objects.find(x=>x.id===selectedId);if(o)focusObject(o);else showToast("请先选择一个对象")});
 $("#resetBtn").addEventListener("click",()=>{
-  if(!confirm("恢复示例布局？当前未导出的修改将丢失。"))return;
+  if(!confirm("恢复原始布局？当前未导出的修改将丢失。"))return;
   pushUndoState();clearZoneFocus(false,false);room={...initialRoom};objects=structuredClone(initialObjects).map(o=>normalizeObjectModelVariant({...o,visible:true}));selectObject(null);
   $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
   $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
-  camera={yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1,0]};showToast("已恢复示例布局");
+  camera={yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1,0]};showToast("已恢复原始布局");
 });
-function snapshot(){return {app:"LABSPACE",version:"public-v1",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the lower-left floor-plan corner; X points right, Y points from the doorway toward the rear wall, and Z is vertical; x/z are retained internally as X/Y floor coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
+function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the lower-left floor-plan corner; X points right, Y points from the doorway toward the rear wall, and Z is vertical; x/z are retained internally as X/Y floor coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
 function saveLocal(){
   try{localStorage.setItem("labspace-public-layout-v1",JSON.stringify(snapshot()));showToast("布局已保存到本机浏览器");}
   catch(e){showToast("本地保存失败，请导出 JSON 备份");}
 }
 $("#saveBtn").addEventListener("click",saveLocal);$("#saveLocalBtn").addEventListener("click",saveLocal);
+// Update only fields that still have the v1 default. Explicit edits, removed items
+// and user-added objects are kept. The old data remains reversible until Save.
+const legacyRooms = {"w":8,"d":10,"h":4.1,"doorHeight":2.5};
+const legacyIds = {"aux-control-cabinet":"obj-1793600542683-951","pump-control-cabinet":"obj-1793671232771-462","aux-wall-column":"obj-1794488130204-99"};
+const legacyObjectValues = {
+  "steering-rig": {
+    "x": 6.25,
+    "z": 7.5,
+    "w": 3.3,
+    "physicalD": 3.3,
+    "h": 2.8
+  },
+  "suspension-rig": {
+    "x": 3.0,
+    "z": 8.75,
+    "w": 2.1,
+    "d": 1.3,
+    "physicalW": 1.3,
+    "physicalD": 2.1
+  },
+  "pump-station": {
+    "x": 4.75,
+    "z": 2.5,
+    "h": 2.6
+  },
+  "computer-desk": {
+    "x": 4.75,
+    "z": 6.25
+  },
+  "right-upper-box": {
+    "x": 7.75,
+    "z": 5.5,
+    "d": 0.4
+  },
+  "right-lower-box": {
+    "x": 5.0,
+    "z": 7.5
+  },
+  "operator-chair": {
+    "x": 4.0,
+    "z": 6.25,
+    "w": 0.6,
+    "d": 0.6
+  },
+  "aux-control-cabinet": {
+    "x": 5.0,
+    "z": 9.75,
+    "d": 0.4
+  },
+  "pump-control-cabinet": {
+    "x": 5.75,
+    "z": 4.25
+  },
+  "left-wall-fixed-column": {
+    "x": 0.25,
+    "z": 4.75,
+    "w": 0.2,
+    "h": 2.7
+  },
+  "aux-wall-column": {
+    "z": 0.0,
+    "w": 0.4
+  },
+  "tool-rack-1": {
+    "x": 0.5,
+    "z": 6.5
+  },
+  "tool-rack-2": {
+    "x": 0.5,
+    "z": 5.75
+  },
+  "tool-rack-3": {
+    "x": 0.5,
+    "z": 3.25
+  }
+};
+function migratePublicV1(data){
+  if(data.version!=="public-v1") return data;
+  const updatedRoom={...data.room};
+  for(const [key,old] of Object.entries(legacyRooms)){
+    if(updatedRoom[key]===old) updatedRoom[key]=initialRoom[key];
+  }
+  const updatedObjects=data.objects.map(item=>{
+    const values=legacyObjectValues[item.id];
+    const id=legacyIds[item.id]||item.id;
+    const original=initialObjects.find(o=>o.id===id);
+    if(!original||!values) return item;
+    const next={...item,id};
+    for(const [key,old] of Object.entries(values)){
+      if(next[key]===old) next[key]=original[key];
+    }
+    return next;
+  });
+  return {...data,version:"public-v2",room:updatedRoom,objects:updatedObjects};
+}
 function normalizeLayoutObjects(rawObjects, roomInfo, coordinateSystem){
   const legacy=coordinateSystem!=="lower-left-floor-corner";
   const obsoleteIds=new Set(["left-long-shelf"]);
@@ -3646,8 +3813,9 @@ $("#fileInput").addEventListener("change",e=>{
   const f=e.target.files[0];if(!f)return;
   const reader=new FileReader();reader.onload=()=>{
     try{
-      const data=JSON.parse(reader.result);
+      let data=JSON.parse(reader.result);
       if(!data.room||!Array.isArray(data.objects))throw new Error("格式不正确");
+      data=migratePublicV1(data);
       clearZoneFocus(true,false);
       pushUndoState();
       room={...initialRoom,...data.room};
@@ -3666,27 +3834,19 @@ $("#fileInput").addEventListener("change",e=>{
 try{
   const saved=localStorage.getItem("labspace-public-layout-v1");
   if(saved){
-    const data=JSON.parse(saved);
-    if(data.room&&Array.isArray(data.objects)){
+    const raw=JSON.parse(saved);
+    if(raw.room&&Array.isArray(raw.objects)){
+      const data=migratePublicV1(raw);
       room={...room,...data.room};
-      const savedObjects=normalizeLayoutObjects(data.objects,room,data.coordinateSystem);
-      const savedIds=new Set(savedObjects.map(o=>o.id));
-      const missingDefaults=initialObjects.filter(o=>!savedIds.has(o.id)).map(o=>normalizeObjectModelVariant({...o,visible:true}));
-      objects=[...savedObjects.map(o=>normalizeObjectModelVariant({...o,visible:o.visible!==false})),...missingDefaults];
-      const suspensionObject=objects.find(item=>item.id==="suspension-rig");
-      if(suspensionObject){
-        suspensionObject.name="悬架试验台架";
-        suspensionObject.desc="原公开派生装配几何；位置按示例布局显示。";
-      }
+      objects=normalizeLayoutObjects(data.objects,room,data.coordinateSystem);
     }
   }
 }catch(e){}
-// Public presets are independent of older local layout storage.
 $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
 $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
 renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();
 window.labspaceStatus=()=>({objects:objects.length,
   steeringMeshes:cadModel?.drawables?.length||0,
   suspensionMeshes:suspensionCadModel?.drawables?.length||0,
-  selected:Boolean(selectedId),walk:walkMode,roomPreset:'public-example'});
+  selected:Boolean(selectedId),walk:walkMode,roomPreset:'r14-original'});
 })();
