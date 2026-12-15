@@ -28,6 +28,18 @@ try {
  assert.equal(status.roomPreset,'r14-original');
  assert((await page.locator('#roomSizeChip').textContent()).includes('7.58 m × 9.60 m'));
  assert.equal(await page.locator('img').count(),0);
+ await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
+ assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
+ const labelState=async()=>page.locator('#inspector [data-layer-field="purpose"]').evaluateAll(e=>e.map(x=>x.value));
+ await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click();
+ const purposes=await labelState();
+ assert.equal(purposes.length,5);
+ assert.match(purposes[3],/安全帽/);
+ await page.locator('#realisticToggle').click();
+ assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'false');
+ assert.deepEqual(await labelState(),purposes);
+ await page.locator('#realisticToggle').click();
+ assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
  const gl=await page.locator('#scene').evaluate(c=>({w:c.width,h:c.height,error:c.getContext('webgl').getError()}));
  assert(gl.w>300&&gl.h>300&&gl.error===0);
  await page.screenshot({path:fileURLToPath(new URL('./editor-desktop.png',qa)),fullPage:true});

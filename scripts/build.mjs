@@ -1,7 +1,16 @@
 import { readFile, writeFile } from 'node:fs/promises';
-const source = new URL('../src/index.template.html', import.meta.url);
-const target = new URL('../index.html', import.meta.url);
-const body = (await readFile(source, 'utf8')).trimEnd();
+import { createHash } from 'node:crypto';
+const root = new URL('../', import.meta.url);
+const source = new URL('src/index.template.html', root);
+const target = new URL('index.html', root);
+const runtime = ['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+let body = (await readFile(source, 'utf8')).trimEnd();
+for (const path of runtime) {
+  const marker = '"./'+path+'"';
+  if (body.split(marker).length!==2) throw new Error('Missing or duplicated runtime reference: '+path);
+  const key = createHash('sha256').update(await readFile(new URL(path,root))).digest('hex').slice(0,12);
+  body = body.replace(marker, '"./'+path+'?v='+key+'"');
+}
 const marked = body.replace('<!DOCTYPE html>', '<!DOCTYPE html>\n<!-- Generated from src/index.template.html with npm run build. -->')+'\n';
 if (process.argv.includes('--check')) {
   const built = await readFile(target, 'utf8');

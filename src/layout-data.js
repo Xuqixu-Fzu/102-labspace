@@ -7,6 +7,34 @@ window.LABSPACE_LAYOUT = {
     "grid": 0.5,
     "doorHeight": 2.6
   },
+  "rackLayers": {
+    // 1号架：对应最新分层图，底层至顶层共6层。
+    "tool-rack-3": [
+      {name:"第1层（底层）",purpose:"开放式：大油缸、大阀等大型液压元件",y:.23},
+      {name:"第2层",purpose:"油缸、阀块、液压阀、压力传感器及测压接头",y:.70},
+      {name:"第3层",purpose:"分类收纳箱×4（420×550×330 mm）",y:1.15},
+      {name:"第4层",purpose:"分类收纳箱、电子元件、密封圈/O形圈、示波器、直流电源",y:1.64},
+      {name:"第5层（预留）",purpose:"预留箱×4（385×530×230 mm）",y:2.06},
+      {name:"第6层（顶部）",purpose:"预留箱×3（335×450×210 mm）及吊绳",y:2.37}
+    ],
+    // 2号架：底部三层分类零件盒，中部洞洞板，顶部两层收纳箱。
+    "tool-rack-2": [
+      {name:"第1层（底层）",purpose:"常用螺栓、其他规格螺栓、直接/转接头、三通/变径接头",y:.12},
+      {name:"第2层",purpose:"螺母、弯头接头、垫片/销钉/钉子、快速接头",y:.44},
+      {name:"第3层",purpose:"常用O形圈、其他密封圈/组合垫片、预留盒×2",y:.82},
+      {name:"第4层（洞洞板）",purpose:"120×80 cm洞洞板：扳手、螺丝刀、钳子、锤子、电钻",y:1.42},
+      {name:"第5层",purpose:"分类收纳箱×3（300×500×280 mm）",y:2.02},
+      {name:"第6层（顶部）",purpose:"低频使用箱×2及预留箱×1（300×500×230 mm）",y:2.37}
+    ],
+    // 3号架：按最新方案一，100 × 50 × 200 cm，共5层。
+    "tool-rack-1": [
+      {name:"第1层（底层）",purpose:"预留空间",y:.20},
+      {name:"第2层",purpose:"吸油纸（左侧）、预留空间（右侧）",y:.60},
+      {name:"第3层",purpose:"鞋套（纸盒）、手套（原包装盒）、垃圾袋",y:1.00},
+      {name:"第4层",purpose:"日常安全帽4个",y:1.40},
+      {name:"第5层（顶部）",purpose:"备用安全帽6个",y:1.80}
+    ]
+  },
   "objects": [
     {
       "id": "steering-rig",
@@ -6945,7 +6973,7 @@ window.LABSPACE_LAYOUT = {
       "h": 2.0,
       "color": "#3b3f43",
       "fixed": false,
-      "desc": "沿用原版架体、位置与朝向；不附具体库存层位。",
+      "desc": "沿用原版架体、位置与朝向；选中后可查看分层用途。",
       "zoneId": "storage",
       "ppeRackModelVersion": 3,
       "storageModelVersion": 1
@@ -6962,7 +6990,7 @@ window.LABSPACE_LAYOUT = {
       "h": 2.5,
       "color": "#363b3f",
       "fixed": false,
-      "desc": "沿用原版架体、位置与朝向；不附具体库存层位。",
+      "desc": "沿用原版架体、位置与朝向；选中后可查看分层用途。",
       "zoneId": "storage",
       "storageModelVersion": 1
     },
@@ -6978,7 +7006,7 @@ window.LABSPACE_LAYOUT = {
       "h": 2.5,
       "color": "#363b3f",
       "fixed": false,
-      "desc": "沿用原版架体、位置与朝向；不附具体库存层位。",
+      "desc": "沿用原版架体、位置与朝向；选中后可查看分层用途。",
       "zoneId": "storage",
       "storageModelVersion": 1
     }

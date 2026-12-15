@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LABSPACE ｜ 102 实验室布局平台</title>
-<link rel="stylesheet" href="./src/labspace.css">
+<link rel="stylesheet" href="./src/labspace.css?v=0e170759c48b">
 
 
 
@@ -268,6 +268,7 @@ html,body{background:var(--bg);color:var(--text)}
         <button data-view="top">顶视图</button>
         <button data-view="front">正视图</button>
         <button id="gridToggle" class="active">网格 ON</button>
+        <button id="realisticToggle" aria-pressed="false" disabled title="写实渲染加载中，工程视图可继续使用">写实渲染 OFF</button>
 
         <button id="clearanceToggle" class="active" title="显示或隐藏房间四边净距标注">四边净距 ON</button>
         <button id="objectDimensionsToggle" class="active" title="显示或隐藏所有模型的总长、总宽、总高；架子额外显示每层高度（自动避让）">自身尺寸 ON</button>
@@ -339,8 +340,9 @@ html,body{background:var(--bg);color:var(--text)}
 
 <div class="toast" id="toast"></div>
 
-<script defer src="./assets/cad-payloads.js"></script>
-<script defer src="./src/layout-data.js"></script>
-<script defer src="./src/labspace.js"></script>
+<script defer src="./assets/cad-payloads.js?v=17327b81db61"></script>
+<script defer src="./src/layout-data.js?v=d5f595605fd6"></script>
+<script defer src="./src/labspace.js?v=f7fcc8cbd6c2"></script>
+<script defer src="./assets/labspace-pbr-r160.js?v=ac01055db135"></script>
 </body>
 </html>

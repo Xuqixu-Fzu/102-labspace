@@ -21,6 +21,9 @@ if (!gl) {
 
 const initialRoom = window.LABSPACE_LAYOUT.room;
 const initialObjects = window.LABSPACE_LAYOUT.objects;
+const RACK_LAYER_DEFAULTS = window.LABSPACE_LAYOUT.rackLayers;
+const RACK_LAYER_DEFAULT_VERSION = 1;
+const oldPublicRackPurposes = {"tool-rack-3":"通用收纳","tool-rack-2":"工具收纳","tool-rack-1":"防护用品"};
 
 const ZONE_DEFINITIONS = [
   {id:"pump",name:"泵站区",description:"泵站及配套控制台"},
@@ -36,6 +39,7 @@ function normalizeObjectModelVariant(o){
     normalized.zoneId="storage";
     normalized.zoneAssignmentVersion=1;
   }
+  if(normalized.type==="shelf" && RACK_LAYER_DEFAULTS[normalized.id])ensureRackLayerFunctions(normalized);
   if(normalized.type!=="electricCabinet")return normalized;
   if(normalized.modelVariant)return normalized;
   const name=String(normalized.name||"");
@@ -429,11 +433,25 @@ function setRealisticMode(enabled, fromRenderer=false){
   const threeCanvas=$("#threeScene");
   if(threeCanvas)threeCanvas.style.display=realisticRendering?"block":"none";
   const button=$("#realisticToggle");
-  if(button){button.classList.toggle("active",realisticRendering);button.textContent="写实渲染 "+(realisticRendering?"ON":"OFF");}
+  if(button){
+    button.classList.toggle("active",realisticRendering);
+    button.setAttribute("aria-pressed",String(realisticRendering));
+    button.textContent="写实渲染 "+(realisticRendering?"ON":"OFF");
+  }
   return true;
 }
 window.__LABSPACE_SET_REALISTIC_MODE__=setRealisticMode;
 window.__LABSPACE_GET_REALISTIC_MODE__=()=>realisticRendering;
+window.__LABSPACE_USE_ENGINEERING__=reason=>{
+  window.__LABSPACE_THREE_BRIDGE__=null;
+  setRealisticMode(false,true);
+  const button=$("#realisticToggle");
+  if(button){
+    button.disabled=true;
+    button.textContent="写实渲染不可用";
+    button.title=reason+"，已保留工程显示";
+  }
+};
 function getThreeCameraState(){
   if(walkMode){
     const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
@@ -3042,9 +3060,17 @@ function drawSceneFrame(){
 function render(now=0){
   if(walkMode)updateWalkMovement(now);
   const bridge=window.__LABSPACE_THREE_BRIDGE__;
-  if(realisticRendering&&bridge)bridge.beginFrame();
-  drawSceneFrame();
-  if(realisticRendering&&bridge)bridge.renderFrame(getThreeCameraState());
+  if(realisticRendering&&bridge){
+    try{
+      bridge.beginFrame();
+      drawSceneFrame();
+      bridge.renderFrame(getThreeCameraState());
+    }catch(error){
+      console.warn("LABSPACE PBR stopped; using the engineering renderer:",error);
+      window.__LABSPACE_USE_ENGINEERING__("写实渲染中断");
+      drawSceneFrame();
+    }
+  }else drawSceneFrame();
   requestAnimationFrame(render);
 }
 
@@ -3169,17 +3195,20 @@ function renderList(){
   });
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-const makeRackLayers=(levels,kind)=>levels.map((y,i)=>({name:"第"+(i+1)+"层",purpose:kind,y}));
-const RACK_LAYER_DEFAULTS={
- "tool-rack-3":makeRackLayers([.23,.70,1.15,1.64,2.06,2.37],"通用收纳"),
- "tool-rack-2":makeRackLayers([.12,.44,.82,1.42,2.02,2.37],"工具收纳"),
- "tool-rack-1":makeRackLayers([.20,.60,1.00,1.40,1.80],"防护用品")
-};
 function ensureRackLayerFunctions(o){
   const defs=RACK_LAYER_DEFAULTS[o?.id];
   if(!defs)return [];
-  if(!Array.isArray(o.layerFunctions))o.layerFunctions=[];
-  o.layerFunctions=defs.map((d,i)=>({...d,...(o.layerFunctions[i]||{}),y:d.y}));
+  const previous=Array.isArray(o.layerFunctions)?o.layerFunctions:[];
+  const oldPublic=Number(o.rackLayerCatalogVersion)<RACK_LAYER_DEFAULT_VERSION
+    || !Number.isFinite(Number(o.rackLayerCatalogVersion));
+  o.layerFunctions=defs.map((d,i)=>{
+    const current=previous[i]||{};
+    const legacyName="第"+(i+1)+"层";
+    const name=(typeof current.name==="string" && (!oldPublic || current.name!==legacyName))?current.name:d.name;
+    const purpose=(typeof current.purpose==="string" && (!oldPublic || current.purpose!==oldPublicRackPurposes[o.id]))?current.purpose:d.purpose;
+    return {name,purpose,y:d.y};
+  });
+  o.rackLayerCatalogVersion=RACK_LAYER_DEFAULT_VERSION;
   return o.layerFunctions;
 }
 function rackLayerBoundaryYs(o){
@@ -3659,6 +3688,7 @@ $("#objectDimensionsToggle").addEventListener("click",e=>{
   e.currentTarget.classList.toggle("active",showObjectDimensions);
   e.currentTarget.textContent="自身尺寸 "+(showObjectDimensions?"ON":"OFF");
 });
+$("#realisticToggle").addEventListener("click",()=>setRealisticMode(!realisticRendering));
 $("#rackMarkersToggle").addEventListener("click",e=>{
   showRackLayerMarkers=!showRackLayerMarkers;
   e.currentTarget.classList.toggle("active",showRackLayerMarkers);
