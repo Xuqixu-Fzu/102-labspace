@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LABSPACE ｜ 102 实验室布局平台</title>
+<link rel="stylesheet" href="./src/labspace.css">
+
+
+
+<style id="bright-visual-theme">
+:root{
+  --bg:#edf1f4;--panel:#f8fafb;--panel2:#eef3f6;--line:#d4dde4;
+  --text:#263746;--muted:#687b8b;--accent:#168b7e;--accent2:#397bc1;
+  --warn:#a9782d;--danger:#c14f4f;--shadow:0 12px 30px rgba(40,58,72,.12);
+}
+html,body{background:var(--bg);color:var(--text)}
+.topbar{background:#f9fbfc;border-bottom-color:#d5dfe6;box-shadow:0 2px 8px rgba(38,55,70,.05)}
+.brandmark{background:#e3f2ef;border-color:#9bcac2;color:#147d72}
+.brandname{color:#263746}
+.brandname span,.top-sub{color:#728494}
+.top-title{color:#263746}
+.status{color:#176f65;border-color:#b7d9d3;background:#e8f5f2}
+.btn{background:#fff;color:#34495a;border-color:#d2dce3}
+.btn:hover{border-color:#83bdb4;background:#edf7f5}
+.btn.primary{background:#218b7e;border-color:#218b7e;color:#fff}
+.btn.primary:hover{background:#18796e}
+.btn.danger{color:#b44848;border-color:#e1bcbc;background:#fff7f7}
+.sidebar{background:#f7f9fa}
+.sidebar.left{border-right-color:#d5dfe6}
+.sidebar.right{border-left-color:#d5dfe6}
+.section{border-bottom-color:#dce3e8}
+.section-title{color:#526879}
+.section-hint{color:#8293a1}
+.field label{color:#637789}
+.field input,.field select{background:#fff;border-color:#ccd7df;color:#263746}
+.field input:focus,.field select:focus{border-color:#4aab9e;box-shadow:0 0 0 2px rgba(45,153,139,.10)}
+.unit em{color:#7c8d9a}
+.zone-focus-btn{background:#fff;border-color:#d7e0e6;color:#304657}
+.zone-focus-btn:hover{border-color:#8fc5bc;background:#f0f8f6}
+.zone-focus-btn.active{border-color:#4fa99d;background:#e7f5f2;box-shadow:inset 0 0 0 1px rgba(39,139,126,.12)}
+.zone-focus-icon{background:#e7f1f3;color:#287b80}
+.zone-focus-btn small{color:#778b99}
+.zone-focus-count{background:#eaf0f3;color:#526879}
+.zone-focus-btn.active .zone-focus-count{background:#cce9e3;color:#176c62}
+.zone-focus-status{background:#eef3f5;color:#5d7383}
+.palette button{background:#fff;border-color:#d7e0e6;color:#34495a}
+.palette button:hover{border-color:#8fc5bc;background:#f0f8f6}
+.pict{background:#e7f1f3;color:#287b80}
+.model-visibility-switch .slider{border-color:#bdcbd4;background:#dbe3e8}
+.model-visibility-switch .slider:before{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.model-visibility-switch input:checked+.slider{background:#4aab9e;border-color:#348f83}
+.model-visibility-switch input:checked+.slider:before{background:#fff}
+.object-row{color:#34495a}
+.object-row:hover{background:#edf3f6}
+.object-row.active{background:#e4f3f0;border-color:#a5d1ca;color:#205c56}
+.object-icon{background:#e8eff3;color:#527287}
+.object-meta{color:#7b8d9a}
+.object-row-wrap.is-hidden .object-name{text-decoration:line-through;color:#9aa8b2}
+.lock{color:#9a743a}
+.viewport{background:#e7edf1}
+#rackPurposeOverflow{background:rgba(250,253,253,.97);color:#304858;border-color:#6eafa5;box-shadow:0 5px 20px rgba(42,63,77,.16)}
+#rackPurposeOverflow .rack-overflow-head{background:#eaf5f2;color:#176f65;border-bottom-color:#c9e0dc}
+#rackPurposeOverflow .rack-overflow-item{border-bottom-color:#dce7e9}
+.view-chip{background:rgba(250,252,253,.92);border-color:#cbd7df;color:#526a7c;box-shadow:0 2px 8px rgba(40,58,72,.06)}
+.view-chip strong{color:#263d4d}
+.viewport-tools{background:rgba(250,252,253,.94);border-color:#cbd7df;box-shadow:0 5px 18px rgba(40,58,72,.12)}
+.viewport-tools button{color:#526b7d}
+.viewport-tools button.active,.viewport-tools button:hover{background:#e5f3f0;border-color:#a9d1ca;color:#176e64}
+.hintbar{color:#526879;text-shadow:0 1px 2px rgba(255,255,255,.9)}
+.inspector-empty{color:#7b8d9a}
+.selected-symbol{background:#e2f1ee;color:#218276}
+.selected-name{color:#263746}
+.selected-type{color:#738696}
+.tag{background:#e3f2ee;color:#28796f}
+.tag.fixed{background:#f4eee2;color:#8b682f}
+.inspector-note{color:#617788;background:#eef3f5}
+.toggle-row{color:#526879}
+.toggle{background:#c7d3db}
+.toggle:checked{background:#328f83}
+.pump-edit-head{color:#304657}
+.pump-edit-title{color:#304657}
+.pump-edit-subtitle{color:#718695}
+.pump-edit-note{color:#526b7b;background:#edf6f5;border-color:#c8e0dc}
+.pump-group-btn{border-color:#d5e0e6;background:#fff;color:#40596b}
+.pump-group-btn:hover{border-color:#8fc5bc;background:#f0f8f6}
+.pump-group-btn.active{border-color:#68afa4;background:#e5f4f1;color:#205f57}
+.pump-group-btn small{color:#82939e}
+.pump-group-btn.active small{color:#4a827b}
+.pump-edit-section{border-top-color:#dbe3e8}
+.pump-edit-section-title{color:#526b7b}
+.pump-edit-group-desc{color:#718594}
+.pump-edit-active-tag{background:#e2f2ee;color:#26786e}
+.pump-part-empty{border-color:#cbd8df;color:#788c9b}
+.pump-group-summary{border-color:#d4e0e6;background:#eef3f5;color:#617787}
+.footer-note{color:#84939e}
+.modal-backdrop{background:rgba(37,52,65,.34)}
+.modal{background:#f8fafb;border-color:#cbd7df}
+.modal-head{color:#304657;border-bottom-color:#dce4e9}
+.toast{background:#e5f4f0;border-color:#9dcfc5;color:#1e655d}
+</style>
+
+<style id="industrial-neutral-theme">
+:root{
+  --bg:#dfe4e2;--panel:#e7ecea;--panel2:#dfe6e3;--line:#c5cfcb;
+  --text:#29383b;--muted:#6b7a7c;--accent:#287f74;--accent2:#557c98;
+  --shadow:0 12px 30px rgba(34,48,48,.14);
+}
+html,body{background:var(--bg);color:var(--text)}
+.topbar{background:#e7ecea;border-bottom-color:#c5cfcb;box-shadow:0 2px 8px rgba(38,55,55,.06)}
+.sidebar{background:#e5eae8}
+.section{border-bottom-color:#cbd4d0}
+.field input,.field select{background:#eef2f0;border-color:#c5cfcb;color:#29383b}
+.btn{background:#edf1ef;border-color:#c6d0cc;color:#34474a}
+.btn:hover{background:#e2ece8;border-color:#91b9b0}
+.zone-focus-btn,.palette button{background:#edf1ef;border-color:#cbd4d0;color:#34474a}
+.zone-focus-status{background:#e1e8e5;color:#607276}
+.viewport{background:#b9bfbe}
+.view-chip{background:rgba(231,236,234,.92);border-color:#c1cbc7;color:#52686b;box-shadow:0 2px 8px rgba(40,55,55,.10)}
+.view-chip strong{color:#2b4144}
+.viewport-tools{background:rgba(225,232,229,.95);border-color:#c1cbc7;box-shadow:0 5px 18px rgba(40,55,55,.14)}
+.viewport-tools button{color:#53696d}
+.viewport-tools button.active,.viewport-tools button:hover{background:#d8e8e3;border-color:#a4c8bf;color:#1e6c62}
+.hintbar{color:#43595d;text-shadow:0 1px 2px rgba(235,240,237,.85)}
+.modal{background:#e8edeb;border-color:#c5cfcb}
+.modal-head{border-bottom-color:#cbd4d0}
+.field input:focus,.field select:focus{background:#f1f4f2}
+</style>
+
+<style id="first-person-walkthrough-theme">
+#walkIntro[hidden],#walkHud[hidden]{display:none!important}
+#walkIntro{position:absolute;inset:0;z-index:30;display:grid;place-items:center;padding:24px;background:rgba(31,48,60,.30);backdrop-filter:blur(3px)}
+.walk-dialog{width:min(480px,calc(100% - 24px));padding:26px 28px 22px;border:1px solid #cbd8df;border-radius:16px;background:rgba(250,252,253,.98);box-shadow:0 22px 65px rgba(27,46,60,.25);color:#263746}
+.walk-dialog-kicker{font-size:10px;font-weight:800;letter-spacing:1.7px;color:#218b7e}
+.walk-dialog h2{margin:8px 0 8px;font-size:23px;letter-spacing:.2px}
+.walk-dialog p{margin:0;color:#617586;font-size:13px;line-height:1.75}
+.walk-door-options{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}
+.walk-door-option{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #d5dfe5;border-radius:10px;background:#fff;cursor:pointer}
+.walk-door-option:has(input:checked){border-color:#48a497;background:#edf7f4;box-shadow:inset 0 0 0 1px rgba(36,139,125,.12)}
+.walk-door-option input{accent-color:#218b7e}
+.walk-door-option strong,.walk-door-option small{display:block}
+.walk-door-option strong{font-size:13px;color:#304657}
+.walk-door-option small{margin-top:4px;font-size:10px;color:#718493}
+.walk-dialog-note{margin-top:16px;padding:10px 12px;border-radius:8px;background:#eef3f5;color:#637786;font-size:10px;line-height:1.65}
+.walk-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}
+#walkHud{position:absolute;inset:0;z-index:25;pointer-events:none}
+.walk-hud-top{position:absolute;left:18px;right:18px;top:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:none}
+.walk-hud-title{padding:9px 13px;border:1px solid rgba(206,220,227,.9);border-radius:8px;background:rgba(249,252,253,.91);color:#263d4d;font-size:12px;font-weight:800;box-shadow:0 4px 16px rgba(34,54,68,.10)}
+.walk-hud-title span{margin-left:8px;color:#6d8190;font-size:10px;font-weight:500}
+.walk-hud-actions{display:flex;align-items:center;gap:8px;pointer-events:auto}
+.walk-hud-actions #walkMouseState{padding:8px 10px;border:1px solid rgba(206,220,227,.9);border-radius:7px;background:rgba(249,252,253,.91);color:#536b7b;font-size:10px}
+.walk-hud-actions .btn{background:rgba(249,252,253,.95);color:#304657;border-color:#cbd7df;box-shadow:0 4px 16px rgba(34,54,68,.10)}
+.walk-hud-actions .btn.danger{color:#a84646;background:#fff8f8;border-color:#e4c4c4}
+.walk-crosshair{position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);opacity:.88;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+.walk-crosshair i,.walk-crosshair b{position:absolute;display:block;background:rgba(255,255,255,.94);border-radius:2px;box-shadow:0 0 0 1px rgba(36,57,70,.28)}
+.walk-crosshair i{width:2px;height:16px;left:8px;top:1px}
+.walk-crosshair b{height:2px;width:16px;left:1px;top:8px}
+.walk-hud-help{position:absolute;left:18px;bottom:18px;padding:10px 13px;border:1px solid rgba(206,220,227,.9);border-radius:8px;background:rgba(249,252,253,.92);color:#536b7b;font-size:11px;line-height:1.8;box-shadow:0 4px 16px rgba(34,54,68,.10)}
+.walk-hud-help strong{color:#263d4d}
+.walk-hud-help small{display:block;color:#718493;font-size:10px}
+.app.walk-mode .topbar{display:none!important}
+.app.walk-mode .workspace{position:fixed;inset:0;display:block;width:100vw;height:100vh;z-index:1000}
+.app.walk-mode .sidebar{display:none!important}
+.app.walk-mode .viewport{position:absolute;inset:0;width:100%;height:100%;min-width:0;background:#e8eef2}
+.app.walk-mode #measureOverlay,.app.walk-mode .view-top,.app.walk-mode .viewport-tools,.app.walk-mode .hintbar,.app.walk-mode #rackPurposeOverflow{display:none!important}
+.app.walk-mode #scene{cursor:none}
+.app.walk-mode #walkHud{display:block}
+.app.walk-mode #walkHud[hidden]{display:none!important}
+</style>
+
+
+<style id="viewport-tools-layer-fix">
+  /* Keep the view / measurement toolbar above the Three.js and measurement canvases. */
+  .viewport-tools {
+    position: absolute;
+    z-index: 20;
+    pointer-events: auto;
+  }
+</style>
+</head>
+<body>
+<noscript>此布局工具需要浏览器开启 JavaScript。</noscript>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><div class="brandmark">L</div><div class="brandname">LABSPACE<span>LAB LAYOUT PLANNER</span></div></div>
+    <div><div class="top-title">实验室三维空间规划</div><div class="top-sub">R14 · 公开示例布局</div></div>
+    <div class="top-spacer"></div>
+    <div class="status">可离线 · 布局经概化</div>
+
+    <button class="btn primary" id="walkthroughBtn">第一人称漫游</button>
+    <button class="btn" id="importBtn">导入布局</button>
+    <button class="btn" id="exportBtn">导出 JSON</button>
+    <button class="btn primary" id="saveBtn">保存布局</button>
+    <input class="file-hidden" id="fileInput" type="file" accept=".json,application/json">
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar left">
+      <section class="section">
+        <div class="section-head"><div class="section-title">空间参数 / ROOM</div><div class="section-hint">可调整</div></div>
+        <div class="field-grid">
+          <div class="field"><label>房间宽度</label><div class="unit"><input id="roomW" type="number" min="4" max="40" step=".01" value="8.00"><em>m</em></div></div>
+          <div class="field"><label>房间进深</label><div class="unit"><input id="roomD" type="number" min="4" max="40" step=".01" value="10.00"><em>m</em></div></div>
+          <div class="field"><label>房间高度</label><div class="unit"><input id="roomH" type="number" min="2" max="10" step=".1" value="4.2"><em>m</em></div></div>
+          <div class="field"><label>网格间距</label><div class="unit"><input id="gridStep" type="number" min=".1" max="2" step=".1" value=".5"><em>m</em></div></div>
+          <div class="field full"><button class="btn" id="applyRoom">应用空间参数</button></div>
+        </div>
+      </section>
+
+      <section class="section" id="zoneFocusSection">
+        <div class="section-head"><div class="section-title">分区聚焦 / ZONE FOCUS</div><div class="section-hint">临时显示模式</div></div>
+        <div class="zone-focus-grid">
+          <button type="button" class="zone-focus-btn" data-zone-focus="pump" aria-pressed="false">
+            <span class="zone-focus-icon">▰</span><span><strong>泵站区</strong><small>泵站及配套控制台</small></span><span class="zone-focus-count" id="zoneCount-pump">2</span>
+          </button>
+          <button type="button" class="zone-focus-btn" data-zone-focus="test" aria-pressed="false">
+            <span class="zone-focus-icon">⚙</span><span><strong>转悬试验区</strong><small>转向、悬架及操作设备</small></span><span class="zone-focus-count" id="zoneCount-test">7</span>
+          </button>
+          <button type="button" class="zone-focus-btn" data-zone-focus="storage" aria-pressed="false">
+            <span class="zone-focus-icon">▤</span><span><strong>置物区</strong><small>三个工具架及中间固定柱</small></span><span class="zone-focus-count" id="zoneCount-storage">4</span>
+          </button>
+        </div>
+        <div class="zone-focus-status" id="zoneFocusStatus">未启用分区聚焦，当前显示全部模型。</div>
+        <button type="button" class="btn ghost zone-focus-cancel" id="clearZoneFocus" disabled>取消聚焦 · 显示全部</button>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><div class="section-title">设备库 / ADD OBJECT</div><div class="section-hint">点击添加</div></div>
+        <div class="palette">
+          <button data-add="shelf"><span class="pict">▤</span>储物架</button>
+          <button data-add="cabinet"><span class="pict">▥</span>工具柜</button>
+          <button data-add="table"><span class="pict">▱</span>工作桌</button>
+          <button data-add="chair"><span class="pict">▣</span>座椅</button>
+          <button data-add="console"><span class="pict">▰</span>控制台</button>
+          <button data-add="cart"><span class="pict">▦</span>工具车</button>
+          <button data-add="crate"><span class="pict">□</span>周转箱</button>
+          <button data-add="machine"><span class="pict">◫</span>设备箱</button>
+          <button data-add="electricCabinet"><span class="pict">▥</span>电气柜</button>
+          <button data-add="electricCabinetBlue"><span class="pict">▥</span>蓝色双门柜</button>
+          <button data-add="instrumentPanel"><span class="pict">▰</span>仪表控制台</button>
+          <button data-add="doorStorage"><span class="pict">▤</span>靠门组合柜</button>
+          <button data-add="computerDesk"><span class="pict">▱</span>电脑桌</button>
+          <button data-add="suspension"><span class="pict">⚙</span>悬架台架</button>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><div class="section-title">场景对象 / OBJECTS</div><div class="section-hint" id="objectCount">0 个对象</div></div>
+        <div class="object-list" id="objectList"></div>
+      </section>
+      <div class="footer-note">坐标约定：O 为前侧与右墙交点 (0,0,0)；X 从前侧指向后墙，Y 从右墙指向左墙，Z 竖直向上。属性中的 X、Y 为设备中心相对 O 的地面坐标；选中设备后显示长(X)、宽(Y)、高(Z)及至坐标轴、四面边界的净距。</div>
+    </aside>
+
+    <section class="viewport">
+      <canvas id="scene" aria-label="实验室三维空间视图"></canvas>
+      <canvas id="threeScene" aria-hidden="true"></canvas>
+      <canvas id="measureOverlay" aria-hidden="true"></canvas>
+      <div id="rackPurposeOverflow" hidden aria-live="polite"></div>
+      <div class="view-top">
+        <div class="view-chip"><strong>3D 编辑视图</strong>　透视空间</div>
+        <div class="view-chip" id="roomSizeChip">8.00 m × 10.00 m</div>
+        <div class="view-chip" id="selectionChip">未选择对象</div><div class="view-chip" id="cadStatus">SolidWorks 装配体载入中…</div>
+      </div>
+      <div class="viewport-tools">
+        <button class="active" data-view="door">前侧视角</button>
+        <button data-view="3d">三维视角</button>
+        <button data-view="top">顶视图</button>
+        <button data-view="front">正视图</button>
+        <button id="gridToggle" class="active">网格 ON</button>
+
+        <button id="clearanceToggle" class="active" title="显示或隐藏房间四边净距标注">四边净距 ON</button>
+        <button id="objectDimensionsToggle" class="active" title="显示或隐藏所有模型的总长、总宽、总高；架子额外显示每层高度（自动避让）">自身尺寸 ON</button>
+        <button id="rackMarkersToggle" class="active" title="显示或隐藏架子各层用途标识和层板分界线（自动避让）">层位标识 ON</button>
+        <button id="undoBtn" title="Ctrl+Z">↶ 撤销</button>
+        <button id="redoBtn" title="Ctrl+Y / Ctrl+Shift+Z">↷ 重做</button>
+      </div>
+      <div class="hintbar">前侧视角中左侧墙体自动隐藏，便于查看台架正面<br>左键拖空白处：旋转视角　滚轮：缩放<br>中键长按拖动：顺着屏幕方向平移　右键拖动：备用平移　解锁对象后可自由拖动<br>双击泵站：编辑试验平台、泵站电机两个组件　Ctrl+Z：撤销　Ctrl+Y：重做</div>
+
+      <div id="walkIntro" hidden>
+        <div class="walk-dialog">
+          <div class="walk-dialog-kicker">LABSPACE · WALKTHROUGH</div>
+          <h2>第一人称漫游</h2>
+          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入后使用 WASD 行走、鼠标转动视角。</p>
+          <div class="walk-door-options">
+            <label class="walk-door-option">
+              <input type="radio" name="walkDoor" value="0" checked>
+              <span><strong>起点 A</strong><small>示例漫游起点</small></span>
+            </label>
+            <label class="walk-door-option">
+              <input type="radio" name="walkDoor" value="1">
+              <span><strong>起点 B</strong><small>示例漫游起点</small></span>
+            </label>
+          </div>
+          <div class="walk-dialog-note">碰撞规则：转向台架、悬架台架按 STEP 零件级组合包围盒检测；泵站按实际组成部件检测；其他模型按自身外形检测。隐藏模型不参与碰撞。</div>
+          <div class="walk-dialog-actions">
+            <button class="btn" id="walkCancelBtn">取消</button>
+            <button class="btn primary" id="walkStartBtn">从所选位置进入</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="walkHud" hidden>
+        <div class="walk-hud-top">
+          <div class="walk-hud-title">第一人称漫游 <span>人体高度 1.70 m · 视点高度 1.60 m</span></div>
+          <div class="walk-hud-actions">
+            <span id="walkMouseState">鼠标已锁定</span>
+            <button class="btn" id="walkResumeBtn" hidden>重新锁定鼠标</button>
+            <button class="btn danger" id="walkExitBtn">退出漫游</button>
+          </div>
+        </div>
+        <div class="walk-crosshair"><i></i><b></b></div>
+        <div class="walk-hud-help">
+          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>ESC</strong> 解锁鼠标
+          <small>解锁后可点击右上角「退出漫游」；碰到设备或墙体时会停止，并允许沿障碍物边缘继续移动。</small>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sidebar right">
+      <section class="section">
+        <div class="section-head"><div class="section-title">属性检查器 / INSPECTOR</div><div class="section-hint">实时编辑</div></div>
+        <div id="inspector">
+          <div class="inspector-empty">尚未选择对象。<br>请在左侧对象列表或三维视图中选择一个设备，以编辑其位置、尺寸和朝向。</div>
+        </div>
+      </section>
+      <section class="section">
+        <div class="section-head"><div class="section-title">布局操作 / LAYOUT</div></div>
+        <div class="field-grid">
+          <div class="field full"><button class="btn" id="focusBtn">视角聚焦当前对象</button></div>
+          <div class="field full"><button class="btn" id="saveLocalBtn">保存到本机浏览器</button></div>
+          <div class="field full"><button class="btn danger" id="resetBtn">恢复示例布局</button></div>
+        </div>
+      </section>
+      <div class="footer-note">公开版保留分区、拖动、尺寸和净距标注。轮廓、门口和物料用途为概化示例，不是现场平面图。双击泵站可编辑组件；Ctrl+Z 撤销，Ctrl+Y 重做。布局仅保存在当前浏览器，也可导出 JSON。</div>
+    </aside>
+  </main>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script defer src="./assets/cad-payloads.js"></script>
+<script defer src="./src/layout-data.js"></script>
+<script defer src="./src/labspace.js"></script>
+</body>
+</html>

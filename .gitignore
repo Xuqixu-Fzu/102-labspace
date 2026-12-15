@@ -1,0 +1,20 @@
+# Default-deny: only the reviewed public site, source and checks belong in Git.
+*
+!.gitignore
+!.nojekyll
+!README.md
+!index.html
+!package.json
+!src/
+!src/index.template.html
+!src/labspace.css
+!src/labspace.js
+!src/layout-data.js
+!assets/
+!assets/cad-payloads.js
+!scripts/
+!scripts/build.mjs
+!scripts/check.mjs
+!scripts/test-browser.mjs
+!docs/
+!docs/publication.md
