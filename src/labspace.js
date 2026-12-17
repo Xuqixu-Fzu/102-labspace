@@ -1782,6 +1782,55 @@ function renderPumpEditor(host,o){
     renderInspector();showToast("泵站两个组件已恢复初始模型");
   });
 }
+// Storage display only: reuse the existing board extent and 12×9 display pattern.
+// This is a generic perforated-board model, not a measured hole count or pitch.
+let storagePegboardMesh=null;
+function makeStoragePegboard(){
+  const w=1.089,h=.760,stepX=1.134*.88/11,stepY=(h-.070)/8,r=.005;
+  const positions=[],normals=[],indices=[];
+  const F=-.5,B=.5;
+  const quad=(verts,normal)=>{
+    const b=positions.length/3;
+    for(const [x,y,z] of verts){positions.push(x/w,y/h,z);normals.push(...normal);}
+    indices.push(b,b+1,b+2,b,b+2,b+3);
+  };
+  const xs=Array.from({length:12},(_,i)=>(i-5.5)*stepX);
+  const ys=Array.from({length:9},(_,i)=>(i-4)*stepY);
+  const tau=Math.PI*2;
+  for(let j=0;j<ys.length;j++)for(let i=0;i<xs.length;i++){
+    const cx=xs[i],cy=ys[j];
+    const l=i===0?-w/2:(xs[i-1]+cx)/2;
+    const rr=i===xs.length-1?w/2:(xs[i+1]+cx)/2;
+    const d=j===0?-h/2:(ys[j-1]+cy)/2;
+    const u=j===ys.length-1?h/2:(ys[j+1]+cy)/2;
+    // Each cell ring meets the next at its edges. Include the exact rectangle corners
+    // among the circular samples so the aperture doesn't cut gaps between cells.
+    const angles=Array.from({length:16},(_,n)=>tau*n/16);
+    for(const [x,y] of [[l,d],[rr,d],[rr,u],[l,u]])angles.push((Math.atan2(y-cy,x-cx)+tau)%tau);
+    angles.sort((a,b)=>a-b);
+    const samples=angles.filter((a,n)=>n===0||a-angles[n-1]>1e-8);
+    const rings=samples.map(a=>{
+      const co=Math.cos(a),si=Math.sin(a);
+      const tx=co>1e-9?(rr-cx)/co:co< -1e-9?(l-cx)/co:Infinity;
+      const ty=si>1e-9?(u-cy)/si:si< -1e-9?(d-cy)/si:Infinity;
+      const t=Math.min(tx,ty);
+      return {outer:[cx+t*co,cy+t*si],inner:[cx+r*co,cy+r*si]};
+    });
+    for(let n=0;n<samples.length;n++){
+      const a=rings[n],b=rings[(n+1)%rings.length];
+      quad([[...a.outer,F],[...a.inner,F],[...b.inner,F],[...b.outer,F]],[0,0,-1]);
+      quad([[...a.outer,B],[...b.outer,B],[...b.inner,B],[...a.inner,B]],[0,0,1]);
+      const mid=(samples[n]+(n+1<samples.length?samples[n+1]:tau+samples[0]))/2;
+      quad([[...a.inner,B],[...b.inner,B],[...b.inner,F],[...a.inner,F]],[-Math.cos(mid),-Math.sin(mid),0]);
+    }
+  }
+  const l=-w/2,rr=w/2,d=-h/2,u=h/2;
+  quad([[l,d,F],[l,d,B],[l,u,B],[l,u,F]],[-1,0,0]);
+  quad([[rr,d,F],[rr,u,F],[rr,u,B],[rr,d,B]],[1,0,0]);
+  quad([[l,d,F],[rr,d,F],[rr,d,B],[l,d,B]],[0,-1,0]);
+  quad([[l,u,F],[l,u,B],[rr,u,B],[rr,u,F]],[0,1,0]);
+  return createMesh(positions,normals,indices);
+}
 function renderObject(o){
   const c=o.color||"#87949a",dark="#3b4a55",metal="#78868b",top="#c0c4bc";
   if(o.type==="shelf"){
@@ -1930,14 +1979,22 @@ function renderObject(o){
       };
       addGridBox(.02,1.410);
       addGridBox(.02,1.570);
-      // Combined 600 × 500 × 405 mm equipment footprint: oscilloscope and DC supply.
-      part(o,.59,1.410+.032+.2025,0,.60,.405,.46,"#56636a");
-      part(o,.43,1.410+.032+.2025,-.46/2-.012,.27,.20,.014,"#29343a");
-      part(o,.43,1.410+.032+.2025,-.46/2-.021,.23,.15,.008,"#6e8a9b");
-      for(let i=0;i<4;i++)part(o,.53+i*.035,1.410+.032+.2025,-.46/2-.026,.012,.012,.012,"#c5a45c",0,0,"cylinder");
-      part(o,.72,1.410+.032+.2025,-.46/2-.012,.27,.20,.014,"#3d4a50");
-      part(o,.72,1.410+.032+.2025,-.46/2-.022,.20,.12,.008,"#7b8588");
-      for(let i=0;i<3;i++)part(o,.64+i*.065,1.410+.032+.2025+.075,-.46/2-.028,.018,.018,.014,"#c6a45f",0,0,"cylinder");
+      // Same existing shared instrument envelope. The generic panels show the
+      // scope and supply categories, without brand, operating values or output traces.
+      const instrumentY=1.410+.032+.2025,face=-.23;
+      part(o,.59,instrumentY,0,.60,.405,.46,"#56636a");
+      part(o,.435,instrumentY,face-.010,.272,.245,.012,"#b7c0be");
+      part(o,.410,instrumentY+.020,face-.011,.194,.161,.010,"#27373e");
+      part(o,.410,instrumentY+.020,face-.017,.177,.144,.004,"#435b66");
+      for(let i=0;i<4;i++)part(o,.533,instrumentY-.073+i*.046,face-.013,.014,.014,.012,"#455560",Math.PI/2,0,"cylinder");
+      part(o,.738,instrumentY,face-.010,.272,.245,.012,"#a6b0ae");
+      part(o,.741,instrumentY+.064,face-.011,.164,.064,.008,"#354347");
+      part(o,.741,instrumentY+.064,face-.016,.144,.044,.004,"#485a55");
+      for(let i=0;i<3;i++){
+        const x=.652+i*.067;
+        part(o,x,instrumentY-.061,face-.012,.019,.014,.019,i===0?"#a06356":"#455055",Math.PI/2,0,"cylinder");
+        part(o,x,instrumentY-.061,face-.018,.009,.004,.009,"#263137",Math.PI/2,0,"cylinder");
+      }
 
       [-.75,-.25,.25,.75].forEach((x,i)=>
         addLabeledCase(x,1.936,.385,.23,.46,
@@ -1967,7 +2024,7 @@ function renderObject(o){
       part(o,0,.030,zF-.010,innerW-.045,.010,.020,deckEdge);
 
       const binDepth=Math.min(.414,innerD-.020); // 500 mm rack depth minus uprights and 10 mm fitting clearance
-      const addOpenBin=(x,baseY,w,h,d,body,label)=>{
+      const addOpenBin=(x,baseY,w,h,d,body,label,reserved)=>{
         const y=baseY+h/2;
         const frontWallZ=-d/2+.006;
         // One-piece-looking molded tray: bottom, rear wall, side walls and a low front retaining lip.
@@ -1979,8 +2036,9 @@ function renderObject(o){
         // Front identification plate and recessed pull slot.
         part(o,x,baseY+.046,frontWallZ-.008,w*.50,.026,.006,label);
         part(o,x,baseY+.046,frontWallZ-.012,w*.19,.008,.004,"#303a40");
-        // Small representative metal fittings, kept inside the revised tray depth.
-        for(let k=0;k<4;k++)
+        // Keep the two documented reserve bins visibly empty; the fittings in
+        // the other trays remain the original representative models, not inventory.
+        if(!reserved)for(let k=0;k<4;k++)
           part(o,x-w*.30+k*w*.20,baseY+.044,-d*.12+(k%2)*d*.24,.014,.030,.014,
             ["#b7bec1","#858f95","#c0a66b","#9da8ad"][k],0,0,"cylinder");
       };
@@ -1995,16 +2053,15 @@ function renderObject(o){
       binRows.forEach((row,ri)=>binXs.forEach((x,i)=>
         addOpenBin(x,row.base,binWidth,.14,binDepth,
           ["#515d64","#5b666d","#46545b","#59646b"][i],
-          ["#c1a66b","#9eabb0","#b6bdc0","#9da8ad"][i])));
+          ["#c1a66b","#9eabb0","#b6bdc0","#9da8ad"][i],row.label[i].startsWith("预留"))));
 
       // 120 × 80 cm perforated tool board.
       const boardBottom=1.035,boardTop=1.795,boardY=(boardBottom+boardTop)/2,boardH=boardTop-boardBottom;
       const boardZ=zF-.025;
-      part(o,0,boardY,boardZ,innerW-.045,boardH,.026,"#41494f");
-      for(let ix=0;ix<12;ix++)for(let iy=0;iy<9;iy++){
-        const px=-innerW*.44+ix*(innerW*.88/11),py=boardBottom+.035+iy*(boardH-.07)/8;
-        part(o,px,py,boardZ-.017,.010,.010,.008,"#171c20");
-      }
+      const boardCenter=localPos(o,0,boardY,boardZ);
+      storagePegboardMesh ||= makeStoragePegboard();
+      drawMesh(storagePegboardMesh,modelMatrix(boardCenter[0],boardCenter[1],boardCenter[2],
+        innerW-.045,boardH,.026,o.yaw),"#41494f",false);
       part(o,0,boardTop+.015,boardZ-.002,innerW-.025,.020,.022,"#576169");
       for(const x of [-innerW*.47,innerW*.47])
         part(o,x,boardY,boardZ-.003,.018,boardH+.02,.018,"#576169");
@@ -2114,21 +2171,24 @@ function renderObject(o){
         // Front reflective identification plate and visor lip.
         part(o,x,baseY+.065,z-.145,.064,.024,.010,"#e4e9e6",0,0,"box",yawOffset);
         part(o,x,baseY+.044,z-.158,.132,.010,.018,shellDark,0,0,"box",yawOffset);
-        // Suspension ring, side pivots and chin strap.
-        part(o,x,baseY+.034,z,.214,.010,.214,strap,0,0,"box",yawOffset);
+        // Visible inner band and tucked straps; no solid block under the shell,
+        // and no straps pass through the supporting shelf.
+        part(o,x,baseY+.030,z,.208,.010,.200,strap,0,0,"helmetBrim",yawOffset);
         part(o,x-.108,baseY+.055,z,.020,.040,.035,hardware,0,0,"box",yawOffset);
         part(o,x+.108,baseY+.055,z,.020,.040,.035,hardware,0,0,"box",yawOffset);
-        part(o,x-.090,baseY-.005,z-.015,.012,.070,.012,strap,0,0,"box",yawOffset);
-        part(o,x+.090,baseY-.005,z-.015,.012,.070,.012,strap,0,0,"box",yawOffset);
-        part(o,x,baseY-.035,z-.085,.172,.012,.012,strap,0,0,"box",yawOffset);
+        part(o,x-.077,baseY+.035,z-.015,.010,.040,.012,strap,0,.28,"box",yawOffset);
+        part(o,x+.077,baseY+.035,z-.015,.010,.040,.012,strap,0,-.28,"box",yawOffset);
+        part(o,x,baseY+.022,z-.076,.151,.008,.011,strap,0,0,"box",yawOffset);
         part(o,x,baseY+.030,z+.115,.042,.028,.022,"#59666d",0,0,"cylinder",yawOffset);
       };
 
       const paperBase=.416;
-      part(o,-.105,paperBase+.010,0,.245,.020,.70,"#e8e9e4");
-      part(o,-.105,paperBase+.023,0,.245,.006,.70,"#d7ddd9");
-      part(o,-.105,paperBase+.030,0,.245,.006,.70,"#f0f1ec");
-      part(o,-.105,paperBase+.037,0,.245,.006,.70,"#d7ddd9");
+      // Viewed from the working face (-Z in rack coordinates), +X is to the left.
+      // Keep the right half visibly free instead of carrying the stack across the split.
+      part(o,.115,paperBase+.010,0,.220,.020,.70,"#e8e9e4");
+      part(o,.117,paperBase+.023,.015,.214,.006,.677,"#d0d8d2");
+      part(o,.115,paperBase+.029,.005,.216,.006,.686,"#f0f1ec");
+      part(o,.118,paperBase+.034,.019,.212,.005,.664,"#d7ddd9");
 
       const addPPEPackage=(x,z,baseY,w,h,d,body,lid,label)=>{
         part(o,x,baseY+h/2,z,w,h,d,body);
@@ -2139,11 +2199,12 @@ function renderObject(o){
       };
       addPPEPackage(-.115,-.235,.82,.225,.22,.38,"#dfe5e4","#c7d0d1","#7099a7");
       addPPEPackage(.115,-.235,.82,.225,.22,.38,"#d6c49c","#b8a77c","#718b70");
-      // Several folded bag bundles, not a single black sphere.
-      part(o,0,.865,.245,.34,.105,.31,"#222a2e",0,0,"sphere");
-      part(o,-.065,.900,.205,.20,.075,.19,"#30393d",0,0,"sphere");
-      part(o,.075,.895,.285,.18,.070,.17,"#1d2428",0,0,"sphere");
-      part(o,0,.940,.315,.080,.025,.065,"#566167",0,0,"sphere");
+      // One generic folded-bag silhouette within the original display footprint.
+      part(o,0,.844,.245,.332,.035,.30,"#2c3538");
+      part(o,-.008,.865,.25,.316,.012,.278,"#1d2528");
+      part(o,.006,.875,.235,.304,.013,.252,"#344044");
+      part(o,.020,.884,.254,.245,.009,.194,"#283235",0,0,"box",.06);
+      part(o,.008,.887,.137,.187,.005,.012,"#506066");
 
       [-.125,.125].forEach((x,i)=>[-.16,.16].forEach((z,j)=>
         addHelmet(x,z,1.20+.018,["#2878c7","#2e79c2","#3183ce","#236eaf"][i*2+j])));

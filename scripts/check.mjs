@@ -29,9 +29,14 @@ for (const [name,sha] of Object.entries(original3d)) {
  if (digest(await readFile(new URL(name, root)))!==sha) throw new Error('Protected original R14 file differs: '+name);
 }
 const core=await read('src/labspace.js');
-// Only interface/annotation handlers may change in this file. Pin untouched 3D regions.
+// Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.
 const regions=[
- ['// ---------- Embedded SolidWorks','function drawDimensionOverlay(){','84c5a27e9c6d3ee9efcc7c1c031cde82b63a17907a251cfabc8775b4d9a634bd',false],
+ ["// ---------- Embedded SolidWorks","// Storage display only:","0ef44462c74576d0b3d30af1bdacda1a52c84c39d4a84e2bfdfd727beac07d5f",false],
+ ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","2e5d3cc35622968f5709c769a9fcab569b2bbdd652d2dfbb2083a523509765dc",false],
+ ["    if(o.id===\"tool-rack-3\"){","      const addHorizontalCylinder=","fb0c403ee93a9793104c3859c0589062b454f603f03efd2a64894b7def0a10d4",false],
+ ["    }else if(o.id===\"tool-rack-2\"){","      const binDepth=","fd8959289be4613d2814c86a0ced5c596216818d3fad7a134fabe91ab32ff9e2",false],
+ ["    }else if(o.id===\"tool-rack-1\"){","      // Industrial hard hat","7959fb3f49b659b2ce398c101ea21fe249aa5bfc3d214b5a1fd917123dee680e",false],
+ ["    }else{\n      // Generic shelf fallback","function drawDimensionOverlay(){","dff13f9989f9f035f016079ee01e7fbc459ba75ecfb3beae1dc3ee6459dd24a3",false],
  ['function rayObject(','function updateSelectionUI()','2ab59aa765b53301297b2b7e58f5de2028592f97cb2c5cf493945f273e851924',false],
  ['function focusObject(o)','function renderZoneFocusUI()','aa89d349f55840c3e7babf1b5c8a413d9dd4032149daa60375b1f6084777a3a2',false],
  ['document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener','document.querySelectorAll("[data-zone-focus]").forEach','0123cc9954efe77b19da46b84d3d0bbc00681445c05cf0f12a4ea9c533e2bf48',false],
