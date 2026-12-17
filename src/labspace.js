@@ -1,14 +1,8 @@
 /* LABSPACE runtime derived from the R14 V4.5.6.2 editor; public data and CAD payloads are separate. */
 (() => {
 "use strict";
-let cadState="idle",cadJob=null;
-let workspaceMode="view",objectMeasureVisible=false,activeRackLayer=null;
-let sceneFrame=0,renderedCount=0,planProjection=null,cameraPreset="3d";
-const pickingMeshes=new WeakMap();
-let framePickBag=null;
-function requestScene(){
-  if(!sceneFrame&&!document.hidden)sceneFrame=requestAnimationFrame(render);
-}
+const CAD_GLB_GZIP_B64 = window.LABSPACE_CAD.steering;
+const SUSPENSION_GLB_GZIP_B64 = window.LABSPACE_CAD.suspension;
 const SUSPENSION_CAD_SIZE=[2.1297629706082524,3.0003776379789153,1.321377637978925];
 const SUSPENSION_CAD_CENTER=[0,0,0];
 const SUSPENSION_CAD_REVISION = "R14-STEP-7CYL-88PARTS-20261112";
@@ -19,9 +13,11 @@ const canvas = $("#scene");
 const measureOverlay = $("#measureOverlay");
 const measureCtx = measureOverlay.getContext("2d");
 let overlayDpr = 1;
-let gl;
-try{gl=canvas.getContext("webgl",{antialias:true,alpha:false});}catch{gl=null;}
-if(!gl)document.body.dataset.renderer="plan";
+const gl = canvas.getContext("webgl", {antialias:true, alpha:false});
+if (!gl) {
+  document.body.innerHTML = '<div style="padding:40px;color:white">当前浏览器不支持 WebGL，请使用较新版本的 Chrome、Edge 或 Firefox。</div>';
+  return;
+}
 
 const initialRoom = window.LABSPACE_LAYOUT.room;
 const initialObjects = window.LABSPACE_LAYOUT.objects;
@@ -54,8 +50,8 @@ function normalizeObjectModelVariant(o){
   return normalized;
 }
 let room = {...initialRoom};
-// Saved x/z are plan X/Y in metres: origin at the front-right floor corner,
-// X towards the back wall, Y towards the left wall. Keep the numeric fields unchanged.
+// Stored object coordinates are measured from the floor-plan lower-left corner O.
+// Internal WebGL world remains centred; convert only at the rendering/input boundary.
 function roomToWorld(x,z){ return [x-room.w/2, room.d/2-z]; }
 function worldToRoom(x,z){ return [x+room.w/2, room.d/2-z]; }
 let objects = structuredClone(initialObjects).map(o=>normalizeObjectModelVariant({...o,visible:o.visible!==false}));
@@ -68,11 +64,11 @@ function isObjectEffectivelyVisible(o){
 }
 let pumpEditState = null; // {pumpId, groupId}; the pump editor exposes only two groups: platform and merged pump-motor.
 let showGrid = true;
-let showRoomClearanceHighlights = false;
-let showObjectDimensions = false;
-let showRackLayerMarkers = false;
-let viewMode = "3d";
-let camera = {yaw:-1.00,pitch:.66,distance:18,target:[0,1.0,0]};
+let showRoomClearanceHighlights = true;
+let showObjectDimensions = true;
+let showRackLayerMarkers = true;
+let viewMode = "door";
+let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};
 
 // First-person walkthrough state is isolated from the editor orbit camera.
 const WALK_BODY_HEIGHT=1.70;
@@ -157,14 +153,14 @@ function program(vs,fs){
   if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   return p;
 }
-const meshProgram=gl?program(
+const meshProgram=program(
 `attribute vec3 aPosition; attribute vec3 aNormal; uniform mat4 uMVP; uniform mat4 uModel; varying vec3 vNormal; void main(){gl_Position=uMVP*vec4(aPosition,1.0);vNormal=mat3(uModel)*aNormal;}`,
 `precision mediump float; uniform vec4 uColor; varying vec3 vNormal; void main(){vec3 n=normalize(vNormal);float l=max(dot(n,normalize(vec3(-.35,.85,.42))),0.0);float shade=.68+.32*l;gl_FragColor=vec4(uColor.rgb*shade,uColor.a);}`
-):null;
-const lineProgram=gl?program(
+);
+const lineProgram=program(
 `attribute vec3 aPosition; uniform mat4 uMVP; void main(){gl_Position=uMVP*vec4(aPosition,1.0);}`,
 `precision mediump float; uniform vec4 uColor; void main(){gl_FragColor=uColor;}`
-):null;
+);
 
 function makeCube(){
   const p=[],n=[],idx=[];
@@ -205,7 +201,6 @@ function makeCylinder(seg=48){
 function createMesh(pos,norm,indices){
   const m={};
   m.positions=new Float32Array(pos);m.normals=new Float32Array(norm);m.indices=new Uint16Array(indices);
-  if(!gl){m.count=indices.length;return m;}
   m.pb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,m.pb);gl.bufferData(gl.ARRAY_BUFFER,m.positions,gl.STATIC_DRAW);
   m.nb=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,m.nb);gl.bufferData(gl.ARRAY_BUFFER,m.normals,gl.STATIC_DRAW);
   m.ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,m.ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,m.indices,gl.STATIC_DRAW);
@@ -429,7 +424,6 @@ function transform4(m,v){
 let vp=identity(),invVP=identity(),aspect=1;
 let realisticRendering=false;
 function setRealisticMode(enabled, fromRenderer=false){
-  if(!gl)return false;
   if(enabled && !window.__LABSPACE_THREE_BRIDGE__){
     if(!fromRenderer)showToast("写实渲染模块尚未加载，当前保留工程显示");
     return false;
@@ -444,7 +438,6 @@ function setRealisticMode(enabled, fromRenderer=false){
     button.setAttribute("aria-pressed",String(realisticRendering));
     button.textContent="写实渲染 "+(realisticRendering?"ON":"OFF");
   }
-  requestScene();
   return true;
 }
 window.__LABSPACE_SET_REALISTIC_MODE__=setRealisticMode;
@@ -499,10 +492,9 @@ function updateCamera(){
 function modelMatrix(x,y,z,w,h,d,yaw=0,rx=0,rz=0){
   return mul(trans(x,y,z),mul(rotY(yaw),mul(rotZ(rz),mul(rotX(rx),scale(w,h,d)))));
 }
-function drawMesh(mesh,model,color,roundBox=true,materialKey="unknown"){
-  if(framePickBag)framePickBag.push({model,mesh});
+function drawMesh(mesh,model,color,roundBox=true){
   if(realisticRendering&&window.__LABSPACE_THREE_BRIDGE__){
-    window.__LABSPACE_THREE_BRIDGE__.addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color,materialKey);return;
+    window.__LABSPACE_THREE_BRIDGE__.addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color);return;
   }
   const p=gl.getAttribLocation(meshProgram,"aPosition"),n=gl.getAttribLocation(meshProgram,"aNormal");
   gl.useProgram(meshProgram);
@@ -534,9 +526,14 @@ function part(o,dx,dy,dz,w,h,d,color,rx=0,rz=0,meshType="box",yawOffset=0){
   else if(meshType==="ropeCoil")drawMesh(ropeCoil,modelMatrix(p[0],p[1],p[2],w,h,d,partYaw,rx,rz),color,false);
   else drawBox(p[0],p[1],p[2],w,h,d,color,partYaw,rx,rz);
 }
-// Project the rotated footprint onto the four room boundary reference lines.
-// The doors lie on world X− / plan X=0. Plan Y increases from world Z+ to Z−.
-// These orthogonal dimensions are not distances to a particular door opening.
+// Return the nearest XY footprint boundary to each positive room axis.
+// X-axis: world Z = room.d/2 (the origin's X-axis line).
+// Y-axis: world X = -room.w/2 (the origin's Y-axis line).
+// Calculate distances from the rotated footprint to the four physical room boundaries.
+// Physical direction convention for this layout (clockwise around the floor plan):
+//   doorway = world -X / room X=0; rear = world +X / room X=room.w;
+//   right wall = world +Z / room Y=0; left wall = world -Z / room Y=room.d.
+// The legacy label mapping was rotated by 90 degrees; geometry is unchanged.
 function getRoomClearances(o){
   const corners=[
     localPos(o,-o.w/2,0,-o.d/2),
@@ -562,7 +559,9 @@ function getRoomClearances(o){
   const xMax={distance:roomMaxX-maxX,a:[maxX,.075,xMaxAnchor[2]],b:[roomMaxX,.075,xMaxAnchor[2]]};
   const zMin={distance:minZ-roomMinZ,a:[zMinAnchor[0],.075,roomMinZ],b:[zMinAnchor[0],.075,minZ]};
   const zMax={distance:roomMaxZ-maxZ,a:[zMaxAnchor[0],.075,maxZ],b:[zMaxAnchor[0],.075,roomMaxZ]};
-  return {doorway:xMin,rear:xMax,right:zMax,left:zMin};
+  // Corrected mapping from the floor-plan review:
+  // X-min -> right wall; X-max -> left wall; Z-min -> doorway; Z-max -> rear wall.
+  return {right:xMin,left:xMax,doorway:zMin,rear:zMax};
 }
 
 // ---------- Embedded SolidWorks STEP -> GLB assembly ----------
@@ -859,7 +858,7 @@ function updateWalkLockUI(){
   if(!walkMode)return;
   const locked=document.pointerLockElement===canvas;
   $("#walkResumeBtn").hidden=locked;
-  $("#walkMouseState").textContent=locked?"鼠标已锁定 · 按 Esc 解锁":"鼠标已解锁 · 可重新锁定或退出";
+  $("#walkMouseState").textContent=locked?"鼠标已锁定":"鼠标已解锁 · 可重新锁定或退出";
 }
 function requestWalkPointerLock(){
   if(!canvas.requestPointerLock){showToast("当前浏览器不支持鼠标锁定，请按住鼠标左键拖动视角");return;}
@@ -896,53 +895,12 @@ function exitWalkthrough(){
   dragState=null;
 }
 
-function updateCADStatus(state){
-  cadState=state;
-  const status=$("#cadStatus"),button=$("#cadLoadBtn");
-  const labels={idle:"轻量总览 · 点试验区载入精模",loading:"正在载入原台架模型…",ready:"台架原模型已就绪",error:"精模未载入 · 仍可查看布局"};
-  if(status)status.textContent=labels[state];
-  if(button){
-    button.hidden=state==="ready"||!gl;
-    button.disabled=state==="loading"||!gl;
-    button.textContent=state==="loading"?"正在载入…":state==="error"?"重试载入台架":"载入台架细节";
-  }
-}
-function fetchCADPayload(){
-  if(window.LABSPACE_CAD?.steering&&window.LABSPACE_CAD?.suspension)return Promise.resolve();
-  const marker=$("#cadPayloadLoader"),src=marker?.dataset.src;
-  if(!src)return Promise.reject(new Error("未找到本地台架模型入口"));
-  return new Promise((resolve,reject)=>{
-    const tag=document.createElement("script");
-    tag.src=src;tag.async=true;
-    tag.onload=()=>{tag.remove(); if(window.LABSPACE_CAD?.steering&&window.LABSPACE_CAD?.suspension)resolve();else reject(new Error("台架模型文件不完整"));};
-    tag.onerror=()=>{tag.remove();reject(new Error("未能读取台架模型文件"));};
-    document.head.append(tag);
-  });
-}
-function requestCAD(){
-  if(!gl||cadState==="ready")return Promise.resolve(false);
-  if(cadJob)return cadJob;
-  updateCADStatus("loading");requestScene();
-  cadJob=(async()=>{
-    try{
-      await fetchCADPayload();
-      await Promise.all([cadModel?true:loadEmbeddedCAD(),suspensionCadModel?true:loadEmbeddedSuspensionCAD()]);
-      if(!cadModel||!suspensionCadModel)throw new Error("有台架模型未就绪");
-      updateCADStatus("ready");
-      return true;
-    }catch(error){
-      console.warn("CAD detail unavailable:",error.message);
-      updateCADStatus("error");
-      return false;
-    }finally{cadJob=null;requestScene();}
-  })();
-  return cadJob;
-}
 async function loadEmbeddedCAD(){
   const status=$("#cadStatus");
   try{
+    if(status)status.textContent="正在解压 SolidWorks 装配体…";
     if(typeof DecompressionStream!=="function")throw new Error("浏览器不支持 gzip 解压，请更新 Chrome 或 Edge。");
-    const binary=atob(window.LABSPACE_CAD.steering);
+    const binary=atob(CAD_GLB_GZIP_B64);
     const compressed=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++)compressed[i]=binary.charCodeAt(i);
     const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -1017,17 +975,20 @@ async function loadEmbeddedCAD(){
     if(!drawables.length)throw new Error("CAD 装配体没有可绘制网格");
     cadModel={viewBuffers,drawables,collisionParts:buildCADCollisionParts(drawables,CAD_SIZE,CAD_CENTER)};
     cadRenderChecked=false;
+    if(status)status.textContent="SolidWorks 已载入 · "+drawables.length+" 个零件网格";
     console.info("SolidWorks CAD loaded:",drawables.length,"mesh instances");
   }catch(err){
-    console.warn("Steering detail unavailable:",err.message);
+    console.error("CAD load failed:",err);
     cadModel=null;
+    if(status)status.textContent="CAD 载入失败，当前显示结构示意";
+    showToast("CAD 载入失败："+err.message);
   }
 }
 
 async function loadEmbeddedSuspensionCAD(){
   try{
     if(typeof DecompressionStream!=="function")throw new Error("浏览器不支持 gzip 解压，请更新 Chrome 或 Edge。");
-    const binary=atob(window.LABSPACE_CAD.suspension);
+    const binary=atob(SUSPENSION_GLB_GZIP_B64);
     const compressed=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++)compressed[i]=binary.charCodeAt(i);
     const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -1106,9 +1067,12 @@ async function loadEmbeddedSuspensionCAD(){
     suspensionCadModel={viewBuffers,drawables,collisionParts:buildCADCollisionParts(drawables,SUSPENSION_CAD_SIZE,SUSPENSION_CAD_CENTER)};
     suspensionCadRenderChecked=false;
     console.info("Suspension STEP CAD loaded:",drawables.length,"part meshes; hydraulic cylinders: 7; mechanical connectors: 12; revision:",SUSPENSION_CAD_REVISION);
+    if($("#cadStatus"))$("#cadStatus").textContent="悬架 STEP 已载入：7套液压缸 + 连接导向件 · 88个零件网格";
+    showToast("悬架 STEP 已更新：7套液压缸及缸间连接件 · 88个零件网格");
   }catch(err){
-    console.warn("Suspension detail unavailable:",err.message);
+    console.error("Suspension STEP CAD load failed:",err);
     suspensionCadModel=null;
+    showToast("悬架 STEP 模型载入失败："+err.message);
   }
 }
 
@@ -1641,13 +1605,6 @@ function ensurePumpModel(o){
   return model;
 }
 // Internal pump geometry is stored as x=width, y=height, z=depth; the editor exposes room axes X/Y/Z and maps Y<->local z, Z<->local y.
-function pumpMaterialKey(name){
-  if(/橡胶减振脚|黑色软管(左|右)/.test(name))return "rubber";
-  if(/白色液压油箱主体|油箱(顶部盖板|正面加强面板|正面.*压边|.*加强筋)|平台蓝色|过滤器 .*主体/.test(name))return "painted-steel";
-  if(/阀块(主体|外壳)|油位计金属边框/.test(name))return "valve-metal";
-  if(/螺栓|法兰外圈|联轴器.*轴/.test(name))return "machined-steel";
-  return "unknown";
-}
 function renderPumpModel(o){
   const model=ensurePumpModel(o);
   const [wx,wz]=roomToWorld(o.x,o.z);
@@ -1666,7 +1623,7 @@ function renderPumpModel(o){
       mul(rotY(angle),trans(-cx,-cy,-cz))
     );
     if(p.shape==="tube"&&Array.isArray(p.path)&&p.path.length>=2){
-      drawMesh(getTubeMesh(p),mul(objectMatrix,groupMatrix),p.color||o.color,true,pumpMaterialKey(p.name||""));
+      drawMesh(getTubeMesh(p),mul(objectMatrix,groupMatrix),p.color||o.color);
       continue;
     }
     const partScale=p.shape==="cylinder"
@@ -1677,7 +1634,7 @@ function renderPumpModel(o){
       mul(rotY(Number(p.yaw)||0),mul(rotZ(p.rz||0),mul(rotX(p.rx||0),partScale)))
     );
     const finalMatrix=mul(objectMatrix,mul(groupMatrix,partMatrix));
-    drawMesh(p.shape==="cylinder"?cylinder:cube,finalMatrix,p.color||o.color,true,pumpMaterialKey(p.name||""));
+    drawMesh(p.shape==="cylinder"?cylinder:cube,finalMatrix,p.color||o.color);
   }
 }
 function enterPumpEditMode(o){
@@ -3002,7 +2959,7 @@ function drawDimensionOverlay(){
 
   const ctx=measureCtx;
   ctx.save();ctx.lineCap="round";ctx.lineJoin="round";
-  const selectedObjects=(workspaceMode==="view"&&!objectMeasureVisible?[]:selectedIds)
+  const selectedObjects=selectedIds
     .map(id=>objects.find(o=>o.id===id))
     .filter(o=>isObjectEffectivelyVisible(o));
   const drawArrow=(p,angle,color)=>{
@@ -3034,7 +2991,7 @@ function drawDimensionOverlay(){
     // Shelves retain their dedicated dimension/layer annotation layout.
     // All other objects use the standard length/width/height dimension routine.
     if(o.type==="shelf"){
-      if(workspaceMode==="edit"&&(showRackLayerMarkers||showObjectDimensions))
+      if(showRackLayerMarkers||showObjectDimensions)
         drawRackScreenAnnotations(ctx,o,r,drawArrow,true);
     }else if(showObjectDimensions){
       const gap=Math.max(.16,Math.min(.38,Math.max(o.w,o.d)*.055));
@@ -3052,28 +3009,19 @@ function drawDimensionOverlay(){
 
     // Identical four-side clearance labels, dimension lines, arrows and pill styling
     // for racks and all other fixed objects.
-    if((workspaceMode==="view"&&objectMeasureVisible)||(workspaceMode==="edit"&&o.clearanceVisible!==false&&showRoomClearanceHighlights)){
+    if(o.clearanceVisible!==false&&showRoomClearanceHighlights){
       const clear=getRoomClearances(o);
       const clearanceLabel=(name,item)=>item.distance>=0
         ? name+"净距  "+item.distance.toFixed(2)+" m"
         : name+"越界  "+Math.abs(item.distance).toFixed(2)+" m";
       const clearanceColor=(item,fallback)=>item.distance>=0?fallback:"#ff7777";
-      const edges=[["左墙",clear.left,"#e3a86d",-25-lane],["右墙",clear.right,"#f0bd65",25+lane],
-        ["前侧",clear.doorway,"#65d8c4",-25-lane],["后墙",clear.rear,"#70b7ff",25+lane]];
-      const visibleEdges=workspaceMode==="view"?[edges.reduce((a,b)=>a[1].distance<b[1].distance?a:b)]:edges;
-      for(const [name,edge,color,offset] of visibleEdges)
-        drawDim(edge.a,edge.b,clearanceLabel(name,edge),clearanceColor(edge,color),offset);
+      drawDim(clear.left.a,clear.left.b,clearanceLabel("左墙",clear.left),clearanceColor(clear.left,"#e3a86d"),-25-lane);
+      drawDim(clear.right.a,clear.right.b,clearanceLabel("右墙",clear.right),clearanceColor(clear.right,"#f0bd65"),25+lane);
+      drawDim(clear.doorway.a,clear.doorway.b,clearanceLabel("前侧",clear.doorway),clearanceColor(clear.doorway,"#65d8c4"),-25-lane);
+      drawDim(clear.rear.a,clear.rear.b,clearanceLabel("后墙",clear.rear),clearanceColor(clear.rear,"#70b7ff"),25+lane);
     }
   });
 
-  if(workspaceMode==="view"&&activeRack&&activeRack.type==="shelf"&&activeRackLayer!==null){
-    const layer=ensureRackLayerFunctions(activeRack)[activeRackLayer];
-    if(layer){
-      const a=projectOverlayPoint(localPos(activeRack,0,layer.y,activeRack.d/2+.046));
-      if(a)drawPill("第 "+(activeRackLayer+1)+" 层",Math.max(42,Math.min(r.width-42,a.x)),Math.max(18,Math.min(r.height-18,a.y)),"#77dec5");
-    }
-  }
-  if(workspaceMode==="view"){ctx.restore();return;}
   // Origin and right-handed XYZ triad: X/Y lie on the floor; Z is vertical.
   const O=[-room.w/2,.035,room.d/2],X=[-room.w/2+1.15,.035,room.d/2],Y=[-room.w/2,.035,room.d/2-1.15],Z=[-room.w/2,1.15,room.d/2];
   const po=projectOverlayPoint(O),px=projectOverlayPoint(X),py=projectOverlayPoint(Y),pz=projectOverlayPoint(Z);
@@ -3083,49 +3031,13 @@ function drawDimensionOverlay(){
   if(pz)drawPill("Z+",pz.x+14,pz.y-10,"#a9a0ff");
   ctx.restore();
 }
-function fitCameraDistance(target,yaw,pitch,points){
-  const rect=canvas.getBoundingClientRect(), ar=Math.max(.35,rect.width/Math.max(1,rect.height));
-  const out=[Math.cos(pitch)*Math.sin(yaw),Math.sin(pitch),Math.cos(pitch)*Math.cos(yaw)];
-  const right=normalize(cross(out,[0,1,0]));
-  const up=normalize(cross(right,out));
-  const tan=Math.tan(Math.PI/8);
-  let distance=3.4;
-  for(const p of points){
-    const q=p.map((v,i)=>v-target[i]);
-    const z=dot(out,q);
-    distance=Math.max(distance,z+Math.abs(dot(right,q))/(tan*ar*.86),z+Math.abs(dot(up,q))/(tan*.78));
-  }
-  return distance;
-}
-function roomFitPoints(){
-  return [-room.w/2,room.w/2].flatMap(x=>[-room.d/2,room.d/2].flatMap(z=>
-    [0,Math.min(room.h,3.2)].map(y=>[x,y,z])));
-}
-function applyViewPreset(mode){
-  const modes={"3d":[-1.02,.68,1.1],door:[-Math.PI/2,.40,1],top:[0,1.55,.05],front:[0,.12,1.5]};
-  if(!modes[mode])mode="3d";
-  const [yaw,pitch,height]=modes[mode];
-  viewMode=mode;cameraPreset=mode;
-  const target=[0,height,0];
-  camera={yaw,pitch,target,distance:fitCameraDistance(target,yaw,pitch,roomFitPoints())};
-  document.querySelectorAll("[data-view]").forEach(b=>{
-    const active=b.dataset.view===mode;
-    b.classList.toggle("active",active);b.setAttribute("aria-pressed",String(active));
-  });
-  requestScene();
-}
-function softZoom(factor){
-  cameraPreset=null;
-  camera.distance=Math.max(2.5,Math.min(65,camera.distance*factor));
-  requestScene();
-}
 function resize(){
   const r=canvas.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);
   const w=Math.max(1,Math.floor(r.width*dpr)),h=Math.max(1,Math.floor(r.height*dpr));
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   if(measureOverlay.width!==w||measureOverlay.height!==h){measureOverlay.width=w;measureOverlay.height=h;}
   overlayDpr=dpr;measureCtx.setTransform(dpr,0,0,dpr,0,0);
-  gl?.viewport(0,0,w,h);aspect=w/h;
+  gl.viewport(0,0,w,h);aspect=w/h;
 }
 function drawSceneFrame(){
   try{
@@ -3134,60 +3046,19 @@ function drawSceneFrame(){
     drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();
     objects.forEach(o=>{
       if(!isObjectEffectivelyVisible(o))return;
-      if(o.type==="shelf")framePickBag=[];
       try{renderObject(o)}catch(e){
         console.error("Object render failed:",o.id,e);
         if(o.type==="rig")drawSteeringRigFallback(o);
-      }finally{
-        if(framePickBag){pickingMeshes.set(o,framePickBag);framePickBag=null;}
       }
       if(!walkMode){
-        try{drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&workspaceMode==="edit"&&showRackLayerMarkers)drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
+        try{drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers)drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
       }
     });
     if(!walkMode)drawDimensionOverlay();
   }catch(e){console.error("Scene render failed:",e)}
 }
-function renderPlan(){
-  resize();
-  const r=canvas.getBoundingClientRect(),ctx=measureCtx,w=r.width,h=r.height;
-  const scale=Math.max(.01,Math.min((w-78)/room.d,(h-92)/room.w));
-  const ox=(w-room.d*scale)/2,oy=(h-room.w*scale)/2;
-  planProjection={ox,oy,scale};
-  const screen=(x,y)=>[ox+y*scale,oy+x*scale];
-  ctx.clearRect(0,0,w,h);ctx.fillStyle="#e7ecec";ctx.fillRect(0,0,w,h);
-  ctx.fillStyle="#f7f8f7";ctx.fillRect(ox,oy,room.d*scale,room.w*scale);
-  ctx.strokeStyle="#769194";ctx.lineWidth=1.5;ctx.strokeRect(ox,oy,room.d*scale,room.w*scale);
-  for(const door of originalLeftDoors()){
-    const at=room.d/2-door.c;
-    const a=screen(0,at-door.w/2),b=screen(0,at+door.w/2);
-    ctx.strokeStyle="#278577";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();
-  }
-  for(const o of objects){
-    if(!isObjectEffectivelyVisible(o))continue;
-    const polygon=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,z])=>{
-      const q=localPos(o,x*o.w/2,0,z*o.d/2);return screen(...worldToRoom(q[0],q[2]));
-    });
-    const active=selectedIds.includes(o.id);
-    ctx.beginPath();polygon.forEach((q,i)=>i?ctx.lineTo(...q):ctx.moveTo(...q));ctx.closePath();
-    ctx.fillStyle=active?"#b7e1d8":String(o.color||"#a8b7b5");ctx.fill();
-    ctx.strokeStyle=active?"#126658":"#5b7378";ctx.lineWidth=active?2:1;ctx.stroke();
-    const [x,y]=screen(o.x,o.z);
-    const name=String(o.name||"");
-    if(active||Math.min(o.w,o.d)*scale>23){
-      ctx.font=(active?"700 ":"500 ")+"11px sans-serif";ctx.textAlign="center";ctx.textBaseline="middle";
-      ctx.fillStyle="#16353b";ctx.fillText(name,x,y,Math.max(34,Math.max(o.w,o.d)*scale-3));
-    }
-  }
-  ctx.font="600 13px sans-serif";ctx.textAlign="left";ctx.textBaseline="alphabetic";ctx.fillStyle="#29595a";
-  ctx.fillText("二维平面 · 设备占地包络",Math.max(12,ox),Math.max(23,oy-15));
-}
 function render(now=0){
-  sceneFrame=0;
-  if(document.hidden)return;
-  renderedCount++;
-  if(!gl){renderPlan();return;}
-  if(walkMode){if(walkKeys.size)updateWalkMovement(now);else walkLastFrame=0;}
+  if(walkMode)updateWalkMovement(now);
   const bridge=window.__LABSPACE_THREE_BRIDGE__;
   if(realisticRendering&&bridge){
     try{
@@ -3200,17 +3071,11 @@ function render(now=0){
       drawSceneFrame();
     }
   }else drawSceneFrame();
-  if(walkMode&&walkKeys.size)requestScene();
+  requestAnimationFrame(render);
 }
 
 function getRay(clientX,clientY){
-  const r=canvas.getBoundingClientRect();
-  if(!gl&&planProjection){
-    const p=planProjection;
-    const [x,z]=roomToWorld((clientY-r.top-p.oy)/p.scale,(clientX-r.left-p.ox)/p.scale);
-    return {origin:[x,50,z],dir:[0,-1,0]};
-  }
-  const x=(clientX-r.left)/r.width*2-1,y=1-(clientY-r.top)/r.height*2;
+  const r=canvas.getBoundingClientRect(),x=(clientX-r.left)/r.width*2-1,y=1-(clientY-r.top)/r.height*2;
   const a=transform4(invVP,[x,y,-1,1]),b=transform4(invVP,[x,y,1,1]);
   const near=[a[0]/a[3],a[1]/a[3],a[2]/a[3]],far=[b[0]/b[3],b[1]/b[3],b[2]/b[3]];
   return {origin:near,dir:normalize([far[0]-near[0],far[1]-near[1],far[2]-near[2]])};
@@ -3219,33 +3084,6 @@ function intersectGround(ray){
   if(Math.abs(ray.dir[1])<1e-6)return null;
   const t=-ray.origin[1]/ray.dir[1];if(t<0)return null;
   return [ray.origin[0]+ray.dir[0]*t,0,ray.origin[2]+ray.dir[2]*t];
-}
-const pickCubeMin=[-.5,-.5,-.5],pickCubeMax=[.5,.5,.5];
-function rayBounds(ro,rd,mn,mx){
-  let min=-Infinity,max=Infinity;
-  for(let i=0;i<3;i++){
-    if(Math.abs(rd[i])<1e-8){if(ro[i]<mn[i]||ro[i]>mx[i])return null;continue;}
-    const a=(mn[i]-ro[i])/rd[i],b=(mx[i]-ro[i])/rd[i];
-    min=Math.max(min,Math.min(a,b));max=Math.min(max,Math.max(a,b));
-    if(min>max)return null;
-  }
-  return min>0?min:max>0?max:null;
-}
-function shelfGeometryRay(ray,o){
-  const items=pickingMeshes.get(o);
-  if(!items?.length)return rayObject(ray,o);
-  let hit=null;
-  for(const entry of items){
-    const m=entry.inverse||(entry.inverse=invert(entry.model));
-    if(!m)continue;
-    const localOrigin=transform4(m,[...ray.origin,1]);
-    const localDirection=transform4(m,[...ray.dir,0]);
-    const max=entry.mesh===cylinder?[1,.5,1]:pickCubeMax;
-    const min=entry.mesh===cylinder?[-1,-.5,-1]:pickCubeMin;
-    const t=rayBounds(localOrigin,localDirection,min,max);
-    if(t!==null&&(hit===null||t<hit))hit=t;
-  }
-  return hit;
 }
 function rayObject(ray,o){
   const a=o.yaw||0,c=Math.cos(a),s=Math.sin(a);
@@ -3268,45 +3106,8 @@ function rayObject(ray,o){
 }
 function pickObject(ray){
   let best=null,bestT=Infinity;
-  for(const o of objects){
-    if(!isObjectEffectivelyVisible(o))continue;
-    const coarse=rayObject(ray,o);
-    if(coarse===null)continue;
-    const t=gl&&o.type==="shelf"?shelfGeometryRay(ray,o):coarse;
-    if(t!==null&&t<bestT){best=o;bestT=t;}
-  }
+  for(const o of objects){if(!isObjectEffectivelyVisible(o))continue;const t=rayObject(ray,o);if(t!==null&&t<bestT){best=o;bestT=t}}
   return best;
-}
-function setDetailsOpen(open,focus=false){
-  const b=$("#mobileDetailsToggle"),inspector=$("#workspaceInspector");
-  if(!b||!inspector)return;
-  b.setAttribute("aria-expanded",String(open));
-  if(focus){
-    if(open)$("#mobileDetailsClose")?.focus();
-    else b.focus();
-  }
-}
-function setWorkspaceMode(mode){
-  workspaceMode=mode==="edit"?"edit":"view";
-  document.body.dataset.workspaceMode=workspaceMode;
-  const editing=workspaceMode==="edit",b=$("#modeToggle");
-  if(b){b.setAttribute("aria-pressed",String(editing));b.textContent=editing?"返回浏览":"编辑布局";}
-  if($("#modeBadge"))$("#modeBadge").textContent=editing?"布局编辑":"浏览模式";
-  if(!editing){
-    pumpEditState=null;
-    selectedIds=selectedId?[selectedId]:[];
-  }
-  objectMeasureVisible=false;dragState=null;
-  updateSelectionUI();requestScene();
-}
-function selectForBrowse(id,focus=false){
-  if(selectedId!==id){activeRackLayer=null;objectMeasureVisible=false;}
-  selectObject(id);
-  if(!id){setDetailsOpen(false);return;}
-  const o=objects.find(x=>x.id===id);
-  if(o?.id==="steering-rig"||o?.id==="suspension-rig")requestCAD();
-  if(o&&focus)focusObject(o);
-  setDetailsOpen(true);
 }
 function updateSelectionUI(){
   const primary=objects.find(o=>o.id===selectedId&&isObjectEffectivelyVisible(o));
@@ -3316,7 +3117,7 @@ function updateSelectionUI(){
     : count>1
       ? "已高亮 "+count+" 个 · "+(primary?primary.name:"")
       : (primary?primary.name:"未选择对象");
-  renderList();renderInspector();renderZoneFocusUI();requestScene();
+  renderList();renderInspector();renderZoneFocusUI();
 }
 function selectObject(id){
   if(pumpEditState&&id!==pumpEditState.pumpId)pumpEditState=null;
@@ -3378,16 +3179,13 @@ function renderList(){
     b.disabled=zoneHidden;
     b.className="object-row"+(selectedIds.includes(o.id)?" active":"");
     b.innerHTML=`<span class="object-icon">${typeIcons[o.type]||"□"}</span><span class="object-info"><span class="object-name">${escapeHtml(o.name)}</span><span class="object-meta">${typeNames[o.type]||o.type} · ${o.fixed?"固定":"可移动"}${o.visible===false?" · 已隐藏":zoneHidden?" · 分区外暂时隐藏":""}</span></span><span class="lock">${o.fixed?"▣":""}</span>`;
-    b.addEventListener("click",()=>{
-      if(workspaceMode==="view"){selectForBrowse(o.id,true);return;}
-      if(toggleObjectSelection(o.id))focusObject(o);
-    });
-    if(o.type==="pump")b.addEventListener("dblclick",()=>{if(workspaceMode==="edit")enterPumpEditMode(o);});
+    b.addEventListener("click",()=>{if(toggleObjectSelection(o.id))focusObject(o)});
+    if(o.type==="pump")b.addEventListener("dblclick",()=>enterPumpEditMode(o));
     const toggle=document.createElement("label");
     toggle.className="model-visibility-switch";
     toggle.title=(o.visible===false?"显示":"隐藏")+"该模型";
     const input=document.createElement("input");
-    input.type="checkbox";input.checked=o.visible!==false;input.disabled=zoneHidden||workspaceMode==="view";
+    input.type="checkbox";input.checked=o.visible!==false;input.disabled=zoneHidden;
     input.setAttribute("aria-label",(o.visible===false?"显示":"隐藏")+o.name);
     input.addEventListener("change",e=>setObjectVisibility(o,e.target.checked));
     const slider=document.createElement("span");slider.className="slider";
@@ -3469,39 +3267,8 @@ function drawRackLayerGuides(o){
   drawLines(pts,"#f2c66d",2.0);
 }
 
-function renderBrowseInspector(o){
-  const host=$("#browseInspector");
-  if(!host)return;
-  if(!o){
-    host.innerHTML='<div class="inspector-empty">选中设备后查看尺寸、用途和房间边界净距。货架逐层用途也在这里。</div>';
-    return;
-  }
-  const layers=o.type==="shelf"?ensureRackLayerFunctions(o):[];
-  const clear=getRoomClearances(o);
-  const boundaries=[["前侧（门洞墙）",clear.doorway],["后墙",clear.rear],["右墙",clear.right],["左墙",clear.left]];
-  const min=boundaries.reduce((a,b)=>a[1].distance<b[1].distance?a:b);
-  const fmt=n=>Number.isFinite(n)?n.toFixed(2):"—";
-  const source=o.id==="steering-rig"||o.id==="suspension-rig"?"公开 CAD 派生模型":o.type==="pump"?"按既有尺寸搭建的设备模型":"R14 布置模型";
-  host.innerHTML=`
-    <div class="browse-title"><span>${source}</span><strong>${escapeHtml(o.name)}</strong></div>
-    <div class="browse-facts"><div><span>布置模型尺寸</span><b>${fmt(o.w)} × ${fmt(o.d)} × ${fmt(o.h)} m</b></div><div><span>最近房间边界</span><b>${min[0]} · ${min[1].distance>=0?fmt(min[1].distance):"越界 "+fmt(-min[1].distance)} m</b></div></div>
-    ${o.desc?`<p class="browse-desc">${escapeHtml(o.desc)}</p>`:""}
-    <div class="browse-actions"><button type="button" class="btn" id="objectMeasureBtn" aria-pressed="${objectMeasureVisible}">${objectMeasureVisible?"收起边界标注":"图上标注净距"}</button><button type="button" class="btn" id="objectFocusBtn">聚焦设备</button></div>
-    ${objectMeasureVisible?`<div class="browse-distance"><span>按占地包络到墙面计算，不是门洞或通道宽度</span>${boundaries.map(([name,x])=>`<div>${name}<b>${x.distance>=0?fmt(x.distance):"越界 "+fmt(-x.distance)} m</b></div>`).join("")}</div>`:""}
-    ${layers.length?`<div class="browse-shelves"><h4>货架层位用途</h4>${layers.map((a,i)=>`<button type="button" data-browse-layer="${i}" aria-pressed="${activeRackLayer===i}"><span>${i+1}</span><div><strong>${escapeHtml(a.name)}</strong><small>${escapeHtml(a.purpose)}</small></div></button>`).join("")}</div>`:""}`;
-  host.querySelector("#objectMeasureBtn")?.addEventListener("click",()=>{
-    objectMeasureVisible=!objectMeasureVisible;renderBrowseInspector(o);
-    host.querySelector("#objectMeasureBtn")?.focus();requestScene();
-  });
-  host.querySelector("#objectFocusBtn")?.addEventListener("click",()=>focusObject(o));
-  host.querySelectorAll("[data-browse-layer]").forEach(b=>b.addEventListener("click",()=>{
-    const i=Number(b.dataset.browseLayer);activeRackLayer=activeRackLayer===i?null:i;
-    renderBrowseInspector(o);host.querySelector('[data-browse-layer="'+i+'"]')?.focus();requestScene();
-  }));
-}
 function renderInspector(){
   const host=$("#inspector"),o=objects.find(x=>x.id===selectedId&&isObjectEffectivelyVisible(x));
-  if(workspaceMode==="view"){renderBrowseInspector(o);return;}
   if(!o){host.innerHTML='<div class="inspector-empty">尚未选择对象。<br>请在左侧对象列表或三维视图中选择一个设备，以编辑其位置、尺寸和朝向。</div>';return;}
   if(pumpEditState&&o.type==="pump"&&o.id===pumpEditState.pumpId){renderPumpEditor(host,o);return;}
   const roomClearances=getRoomClearances(o);
@@ -3600,10 +3367,7 @@ function renderInspector(){
 function focusObject(o){
   const [wx,wz]=roomToWorld(o.x,o.z);
   camera.target=[wx,Math.max(.7,o.h*.55),wz];
-  cameraPreset=null;
-  const points=[-o.w/2,o.w/2].flatMap(x=>[-o.d/2,o.d/2].flatMap(z=>[0,o.h].map(y=>localPos(o,x,y,z))));
-  camera.distance=fitCameraDistance(camera.target,camera.yaw,camera.pitch,points);
-  requestScene();
+  camera.distance=Math.max(5,Math.max(o.w,o.d)*3.4);
 }
 function focusObjectGroup(group){
   const members=group.filter(o=>o&&o.visible!==false);
@@ -3622,9 +3386,7 @@ function focusObjectGroup(group){
   const minZ=Math.min(...zs),maxZ=Math.max(...zs);
   camera.target=[(minX+maxX)/2,Math.max(.7,(minY+maxY)/2),(minZ+maxZ)/2];
   const span=Math.max(maxX-minX,maxZ-minZ,(maxY-minY)*1.15);
-  cameraPreset=null;
-  camera.distance=fitCameraDistance(camera.target,camera.yaw,camera.pitch,points);
-  requestScene();
+  camera.distance=Math.max(5,span*3.4);
   return true;
 }
 function renderZoneFocusUI(){
@@ -3666,8 +3428,6 @@ function toggleZoneFocus(zoneId){
   }
   activeZoneFocus=zoneId;
   selectedId=null;selectedIds=[];pumpEditState=null;
-  objectMeasureVisible=false;activeRackLayer=null;setDetailsOpen(false);
-  if(zoneId==="test")requestCAD();
   const group=objects.filter(o=>o.zoneId===zoneId&&o.visible!==false);
   focusObjectGroup(group);
   updateSelectionUI();
@@ -3741,18 +3501,12 @@ function showToast(msg){
   const el=$("#toast");el.textContent=msg;el.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove("show"),2100);
 }
 
-const activeTouches=new Map();
-let pinchState=null,ignoreSingleTouch=false;
-function touchGeometry(){
-  const [a,b]=[...activeTouches.values()];
-  return b?{distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),x:(a.x+b.x)/2,y:(a.y+b.y)/2}:null;
-}
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
 canvas.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();});
 canvas.addEventListener("dblclick",e=>{
-  if(walkMode||workspaceMode!=="edit")return;
+  if(walkMode)return;
   const hit=pickObject(getRay(e.clientX,e.clientY));
-  if(hit&&hit.type==="pump"){e.preventDefault();enterPumpEditMode(hit);requestScene();}
+  if(hit&&hit.type==="pump"){e.preventDefault();enterPumpEditMode(hit);}
 });
 canvas.addEventListener("pointerdown",e=>{
   if(walkMode){
@@ -3762,31 +3516,26 @@ canvas.addEventListener("pointerdown",e=>{
     }
     return;
   }
-  if(!renderedCount)return;
-  if(e.pointerType==="touch"){
-    activeTouches.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    canvas.setPointerCapture(e.pointerId);
-    if(activeTouches.size>=2){
-      pinchState=touchGeometry();ignoreSingleTouch=true;dragState=null;
-      return;
-    }
-  }
   const ray=getRay(e.clientX,e.clientY);
   if(e.button===0){
     const o=pickObject(ray);
-    const movable=workspaceMode==="edit"&&o&&!o.fixed&&!(pumpEditState&&pumpEditState.pumpId===o.id)
-      &&(e.pointerType!=="touch"||selectedId===o.id);
-    const hit=movable?intersectGround(ray):null;
-    const rp=hit?worldToRoom(hit[0],hit[2]):null;
-    dragState={
-      kind:movable&&rp?"pending-object":"pending-select",
-      id:e.pointerId,obj:o,startX:e.clientX,startY:e.clientY,x:e.clientX,y:e.clientY,
-      offsetX:rp?o.x-rp[0]:0,offsetZ:rp?o.z-rp[1]:0
-    };
-    canvas.setPointerCapture(e.pointerId);
-  }else if((e.button===1||e.button===2)&&gl){
+    if(o){
+      const movable=!o.fixed&&!(pumpEditState&&pumpEditState.pumpId===o.id);
+      const hit=movable?intersectGround(ray):null;
+      const rp=hit?worldToRoom(hit[0],hit[2]):null;
+      dragState={
+        kind:movable&&rp?"pending-object":"pending-select",
+        obj:o,startX:e.clientX,startY:e.clientY,
+        offsetX:rp?o.x-rp[0]:0,offsetZ:rp?o.z-rp[1]:0
+      };
+      canvas.setPointerCapture(e.pointerId);
+    }else{
+      dragState={kind:"orbit",x:e.clientX,y:e.clientY};
+      canvas.setPointerCapture(e.pointerId);
+    }
+  }else if(e.button===1||e.button===2){
     e.preventDefault();
-    dragState={kind:"pan",id:e.pointerId,x:e.clientX,y:e.clientY};
+    dragState={kind:"pan",x:e.clientX,y:e.clientY,button:e.button};
     canvas.setPointerCapture(e.pointerId);
   }
 });
@@ -3794,34 +3543,19 @@ canvas.addEventListener("pointermove",e=>{
   if(walkMode){
     if(walkDragLook&&walkLastPointer){
       const dx=e.clientX-walkLastPointer.x,dy=e.clientY-walkLastPointer.y;
-      updateWalkLook(dx,dy);walkLastPointer={x:e.clientX,y:e.clientY};requestScene();
+      updateWalkLook(dx,dy);walkLastPointer={x:e.clientX,y:e.clientY};
     }
     return;
   }
-  if(activeTouches.has(e.pointerId)){
-    activeTouches.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(activeTouches.size>=2){
-      const now=touchGeometry();
-      if(gl&&pinchState&&now){
-        softZoom(pinchState.distance/now.distance);
-        panCameraScreen(now.x-pinchState.x,now.y-pinchState.y);
-      }
-      pinchState=now;
-      return;
-    }
-    if(ignoreSingleTouch)return;
-  }
-  if(!dragState||e.pointerId!==dragState.id)return;
+  if(!dragState)return;
   if(dragState.kind==="pending-object"||dragState.kind==="pending-select"){
     const distance=Math.hypot(e.clientX-dragState.startX,e.clientY-dragState.startY);
-    if(distance<=(e.pointerType==="touch"?7:4))return;
-    if(dragState.kind==="pending-object"&&workspaceMode==="edit"){
+    if(distance>4&&dragState.kind==="pending-object"){
       addObjectToSelection(dragState.obj.id);
       dragState.kind="object";
       dragState.historyRecorded=false;
-    }else{
-      dragState.kind="orbit";
     }
+    if(dragState.kind!=="object")return;
   }
   if(dragState.kind==="object"){
     const hit=intersectGround(getRay(e.clientX,e.clientY));
@@ -3832,20 +3566,17 @@ canvas.addEventListener("pointermove",e=>{
         if(!dragState.historyRecorded){pushUndoState();dragState.historyRecorded=true;}
         dragState.obj.x=nextX;dragState.obj.z=nextZ;
       }
-      syncInspectorPosition();
+      syncInspectorPosition();renderList();
     }
-  }else if(dragState.kind==="orbit"&&gl){
+  }else if(dragState.kind==="orbit"){
     const dx=e.clientX-dragState.x,dy=e.clientY-dragState.y;
-    cameraPreset=null;
-    camera.yaw-=dx*.008;camera.pitch=Math.max(.08,Math.min(1.54,camera.pitch+dy*.006));
+    camera.yaw-=dx*.008;camera.pitch=Math.max(.08,Math.min(1.48,camera.pitch+dy*.006));
     dragState.x=e.clientX;dragState.y=e.clientY;
-  }else if(dragState.kind==="pan"&&gl){
+  }else if(dragState.kind==="pan"){
     const dx=e.clientX-dragState.x,dy=e.clientY-dragState.y;
-    cameraPreset=null;
     panCameraScreen(dx,dy);
     dragState.x=e.clientX;dragState.y=e.clientY;
   }
-  requestScene();
 });
 function panCameraScreen(dx,dy){
   const cp=Math.cos(camera.pitch),sp=Math.sin(camera.pitch),sy=Math.sin(camera.yaw),cy=Math.cos(camera.yaw);
@@ -3872,12 +3603,12 @@ document.addEventListener("keydown",e=>{
       return;
     }
     if(["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright","shift"].includes(key)){
-      e.preventDefault();walkKeys.add(key);requestScene();
+      e.preventDefault();walkKeys.add(key);
     }
     return;
   }
   const modifier=e.ctrlKey||e.metaKey;
-  if(workspaceMode==="edit"&&modifier&&!e.altKey&&!e.target?.closest?.("input,textarea,select,[contenteditable=true]")){
+  if(modifier&&!e.altKey){
     const key=e.key.toLowerCase();
     if(key==="z"){
       e.preventDefault();
@@ -3888,17 +3619,12 @@ document.addEventListener("keydown",e=>{
       e.preventDefault();redoLayout();return;
     }
   }
-  if(e.key==="Escape"){
-    if($("#mobileDetailsToggle")?.getAttribute("aria-expanded")==="true")setDetailsOpen(false,true);
-    else if(pumpEditState)exitPumpEditMode();
-    else if(selectedId)selectObject(null);
-  }
-  requestScene();
+  if(e.key==="Escape"&&pumpEditState)exitPumpEditMode();
 });
-document.addEventListener("keyup",e=>{walkKeys.delete(e.key.toLowerCase());if(!walkKeys.size)walkLastFrame=0;requestScene();});
+document.addEventListener("keyup",e=>walkKeys.delete(e.key.toLowerCase()));
 window.addEventListener("blur",()=>walkKeys.clear());
 document.addEventListener("mousemove",e=>{
-  if(walkMode&&document.pointerLockElement===canvas){updateWalkLook(e.movementX||0,e.movementY||0);requestScene();}
+  if(walkMode&&document.pointerLockElement===canvas)updateWalkLook(e.movementX||0,e.movementY||0);
 });
 document.addEventListener("pointerlockchange",()=>{
   if(walkMode){
@@ -3909,37 +3635,21 @@ document.addEventListener("pointerlockchange",()=>{
 document.addEventListener("pointerlockerror",()=>{
   if(walkMode){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
 });
-function clearTouch(e){
-  if(!activeTouches.has(e.pointerId))return false;
-  const wasMultiple=ignoreSingleTouch;
-  activeTouches.delete(e.pointerId);
-  if(activeTouches.size===0){pinchState=null;ignoreSingleTouch=false;}
-  else if(activeTouches.size<2)pinchState=null;
-  else pinchState=touchGeometry();
-  return wasMultiple;
-}
-function finishPointerInteraction(e){
+function finishPointerInteraction(){
   if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
-  if(clearTouch(e)){dragState=null;requestScene();return;}
-  if(!dragState||e.pointerId!==dragState.id)return;
-  if(dragState.kind==="pending-select"||dragState.kind==="pending-object"){
-    if(workspaceMode==="view")selectForBrowse(dragState.obj?.id||null);
-    else if(dragState.obj)toggleObjectSelection(dragState.obj.id);
-  }else if(dragState.kind==="object")renderInspector();
-  dragState=null;requestScene();
+  if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object"))
+    toggleObjectSelection(dragState.obj.id);
+  dragState=null;
 }
-function cancelPointerInteraction(e){
-  clearTouch(e);
+function cancelPointerInteraction(){
   if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
-  if(dragState?.id===e.pointerId)dragState=null;
-  requestScene();
+  dragState=null;
 }
 canvas.addEventListener("pointerup",finishPointerInteraction);
 canvas.addEventListener("pointercancel",cancelPointerInteraction);
 canvas.addEventListener("wheel",e=>{
-  if(!gl)return;
-  e.preventDefault();
-  if(!walkMode)softZoom(Math.exp(Math.sign(e.deltaY)*Math.min(140,Math.abs(e.deltaY))*.0011));
+  if(walkMode){e.preventDefault();return;}
+  e.preventDefault();camera.distance=Math.max(5,Math.min(35,camera.distance*Math.exp(e.deltaY*.001)));
 },{passive:false});
 function syncInspectorPosition(){
   if(!selectedId)return;
@@ -3948,21 +3658,21 @@ function syncInspectorPosition(){
   if(x)x.value=o.x.toFixed(2);if(z)z.value=o.z.toFixed(2);
 }
 
-$("#walkthroughBtn").addEventListener("click",()=>{if(gl)$("#walkIntro").hidden=false;});
+$("#walkthroughBtn").addEventListener("click",()=>{$("#walkIntro").hidden=false;});
 $("#walkCancelBtn").addEventListener("click",()=>{$("#walkIntro").hidden=true;});
-$("#walkStartBtn").addEventListener("click",()=>{if(gl){startWalkthrough();requestScene();}});
+$("#walkStartBtn").addEventListener("click",startWalkthrough);
 $("#walkResumeBtn").addEventListener("click",requestWalkPointerLock);
-$("#walkExitBtn").addEventListener("click",()=>{exitWalkthrough();requestScene();});
+$("#walkExitBtn").addEventListener("click",exitWalkthrough);
 
-$("#modeToggle")?.addEventListener("click",()=>setWorkspaceMode(workspaceMode==="edit"?"view":"edit"));
-$("#mobileDetailsToggle")?.addEventListener("click",e=>setDetailsOpen(e.currentTarget.getAttribute("aria-expanded")!=="true",true));
-$("#mobileDetailsClose")?.addEventListener("click",()=>setDetailsOpen(false,true));
-$("#viewHomeBtn")?.addEventListener("click",()=>{clearZoneFocus(false,false);selectObject(null);activeRackLayer=null;objectMeasureVisible=false;setDetailsOpen(false);applyViewPreset("3d");});
-$("#zoomInBtn")?.addEventListener("click",()=>{if(gl)softZoom(.82);});
-$("#zoomOutBtn")?.addEventListener("click",()=>{if(gl)softZoom(1.22);});
-$("#cadLoadBtn")?.addEventListener("click",requestCAD);
-document.querySelectorAll("[data-add]").forEach(b=>b.addEventListener("click",()=>{if(workspaceMode==="edit")addObject(b.dataset.add);}));
-document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>applyViewPreset(b.dataset.view)));
+document.querySelectorAll("[data-add]").forEach(b=>b.addEventListener("click",()=>addObject(b.dataset.add)));
+document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{
+  document.querySelectorAll("[data-view]").forEach(x=>x.classList.remove("active"));b.classList.add("active");
+  viewMode=b.dataset.view;
+  if(viewMode==="door"){camera.yaw=-Math.PI/2;camera.pitch=.40;camera.distance=13.2;camera.target=[0,1,0];}
+  if(viewMode==="3d"){camera.yaw=.72;camera.pitch=.48;camera.distance=14.2;camera.target=[0,1,0];}
+  if(viewMode==="top"){camera.yaw=0;camera.pitch=1.47;camera.distance=14.8;camera.target=[0,0,0];}
+  if(viewMode==="front"){camera.yaw=0;camera.pitch=.08;camera.distance=14.8;camera.target=[0,1.6,0];}
+}));
 document.querySelectorAll("[data-zone-focus]").forEach(button=>{
   button.addEventListener("click",()=>toggleZoneFocus(button.dataset.zoneFocus));
 });
@@ -4000,9 +3710,9 @@ $("#resetBtn").addEventListener("click",()=>{
   pushUndoState();clearZoneFocus(false,false);room={...initialRoom};objects=structuredClone(initialObjects).map(o=>normalizeObjectModelVariant({...o,visible:true}));selectObject(null);
   $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
   $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
-  applyViewPreset("3d");showToast("已恢复原始布局");
+  camera={yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1,0]};showToast("已恢复原始布局");
 });
-function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"Origin at the front-right floor corner. Plan X increases from the doorway wall towards the rear wall, plan Y from the right wall towards the left wall, and Z points up. Object fields x and z store plan X and Y in metres; no numeric axis conversion is required.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
+function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the lower-left floor-plan corner; X points right, Y points from the doorway toward the rear wall, and Z is vertical; x/z are retained internally as X/Y floor coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
 function saveLocal(){
   try{localStorage.setItem("labspace-public-layout-v1",JSON.stringify(snapshot()));showToast("布局已保存到本机浏览器");}
   catch(e){showToast("本地保存失败，请导出 JSON 备份");}
@@ -4113,45 +3823,15 @@ function normalizeLayoutObjects(rawObjects, roomInfo, coordinateSystem){
       item.z=roomInfo.d/2-Number(item.z||0);
     }
     const base=initialObjects.find(d=>d.id===item.id);
-    if(base?.id==="pump-station"&&(!Array.isArray(item.pumpModel?.groups)||!Array.isArray(item.pumpModel?.parts))){
-      item.pumpModel=structuredClone(base.pumpModel);
+    if(base&&base.id==="pump-station") {
+      const savedRevision=Number(item.pumpModel?.modelRevision)||0;
+      const baseRevision=Number(base.pumpModel?.modelRevision)||9;
+      if(savedRevision<baseRevision)item.pumpModel=structuredClone(base.pumpModel);
     }
     const merged=base?{...base,...item,type:base.type}:item;
     merged.visible=merged.visible!==false;
     return normalizeObjectModelVariant(merged);
   });
-}
-function readLayoutData(raw){
-  const isRecord=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
-  if(!isRecord(raw)||!isRecord(raw.room)||!Array.isArray(raw.objects)||!raw.objects.every(isRecord)){
-    throw new Error("不是有效的布局文件");
-  }
-  if(typeof raw.version==="string"&&raw.version.startsWith("public-")&&!["public-v1","public-v2"].includes(raw.version)){
-    throw new Error("布局文件版本不受支持");
-  }
-  const isCurrent=raw.version==="public-v2";
-  if(isCurrent&&raw.coordinateSystem!=="lower-left-floor-corner"){
-    throw new Error("布局坐标标识不正确");
-  }
-  const data=migratePublicV1(raw);
-  const nextRoom={...initialRoom,...data.room};
-  for(const key of ["w","d","h","grid","doorHeight"]){
-    if(!Number.isFinite(nextRoom[key])||nextRoom[key]<=0)throw new Error("空间参数无效："+key);
-  }
-  // A current file is a complete snapshot. Never fill deleted defaults, rename IDs or migrate pump components.
-  const nextObjects=isCurrent?data.objects:normalizeLayoutObjects(data.objects,nextRoom,data.coordinateSystem);
-  const seen=new Set();
-  for(const item of nextObjects){
-    if(typeof item.id!=="string"||!item.id||seen.has(item.id))throw new Error("对象标识无效或重复");
-    seen.add(item.id);
-    if(typeof item.type!=="string"||!item.type||!["x","z","w","d","h"].every(key=>Number.isFinite(item[key]))||
-       ["w","d","h"].some(key=>item[key]<=0)||!Number.isFinite(item.yaw??0)){
-      throw new Error("对象位置或尺寸无效："+item.id);
-    }
-  }
-  const isStandaloneLegacy=!isCurrent&&raw.version!=="public-v1";
-  const missingDefaults=isStandaloneLegacy?initialObjects.filter(o=>!seen.has(o.id)):[];
-  return {room:nextRoom,objects:nextObjects,missingDefaults};
 }
 function downloadJSON(){
   const blob=new Blob([JSON.stringify(snapshot(),null,2)],{type:"application/json"});
@@ -4163,14 +3843,16 @@ $("#fileInput").addEventListener("change",e=>{
   const f=e.target.files[0];if(!f)return;
   const reader=new FileReader();reader.onload=()=>{
     try{
-      const layout=readLayoutData(JSON.parse(reader.result));
-      if(layout.missingDefaults.length&&confirm("这是旧格式布局，缺少 "+layout.missingDefaults.length+" 个默认对象。补入这些对象？选择取消则只恢复文件中已有的对象。")){
-        layout.objects.push(...layout.missingDefaults.map(o=>normalizeObjectModelVariant(structuredClone({...o,visible:true}))));
-      }
+      let data=JSON.parse(reader.result);
+      if(!data.room||!Array.isArray(data.objects))throw new Error("格式不正确");
+      data=migratePublicV1(data);
       clearZoneFocus(true,false);
       pushUndoState();
-      room=layout.room;
-      objects=layout.objects;selectObject(null);
+      room={...initialRoom,...data.room};
+      const imported=normalizeLayoutObjects(data.objects,room,data.coordinateSystem);
+      const importedIds=new Set(imported.map(o=>o.id));
+      const missing=initialObjects.filter(o=>!importedIds.has(o.id)).map(o=>normalizeObjectModelVariant({...o,visible:true}));
+      objects=[...imported,...missing];selectObject(null);
       $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
       $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
       showToast("布局导入成功");
@@ -4184,48 +3866,17 @@ try{
   if(saved){
     const raw=JSON.parse(saved);
     if(raw.room&&Array.isArray(raw.objects)){
-      const data=readLayoutData(raw);
-      room=data.room;
-      objects=data.objects;
+      const data=migratePublicV1(raw);
+      room={...room,...data.room};
+      objects=normalizeLayoutObjects(data.objects,room,data.coordinateSystem);
     }
   }
 }catch(e){}
 $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
 $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
-renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();
-applyViewPreset("3d");updateCADStatus("idle");
-if(!gl){
-  if($("#cadStatus"))$("#cadStatus").textContent="二维平面 · 当前设备不支持三维";
-  for(const id of ["#walkthroughBtn","#realisticToggle","#zoomInBtn","#zoomOutBtn"]){const b=$(id);if(b){b.disabled=true;b.title="此设备当前使用二维平面";}}
-}
-document.addEventListener("click",requestScene,true);
-document.addEventListener("change",requestScene,true);
-document.addEventListener("visibilitychange",()=>{
-  if(document.hidden&&sceneFrame){cancelAnimationFrame(sceneFrame);sceneFrame=0;}
-  else requestScene();
-});
-let oldSize="";
-const respondToViewport=()=>{
-  const r=canvas.getBoundingClientRect();
-  const size=Math.round(r.width)+"×"+Math.round(r.height);
-  if(size===oldSize)return;
-  oldSize=size;
-  if(cameraPreset&&!walkMode)applyViewPreset(cameraPreset);
-  else requestScene();
-};
-window.addEventListener("resize",respondToViewport);
-if(typeof ResizeObserver==="function")new ResizeObserver(respondToViewport).observe(canvas);
-if(gl&&location.protocol==="file:"){
-  requestAnimationFrame(()=>requestAnimationFrame(()=>requestCAD()));
-}
-window.labspaceStatus=()=>{
-  const o=objects.find(x=>x.id===selectedId);
-  const c=o?getRoomClearances(o):null;
-  return {objects:objects.length,steeringMeshes:cadModel?.drawables?.length||0,
-    suspensionMeshes:suspensionCadModel?.drawables?.length||0,
-    selected:Boolean(selectedId),walk:walkMode,roomPreset:"r14-original",
-    mode:workspaceMode,rendered:renderedCount,cadState,cameraDistance:camera.distance,
-    renderer:!gl?"plan":realisticRendering?"pbr":"engineering",
-    clearances:c?Object.fromEntries(Object.entries(c).map(([key,value])=>[key,value.distance])):null};
-};
+renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();
+window.labspaceStatus=()=>({objects:objects.length,
+  steeringMeshes:cadModel?.drawables?.length||0,
+  suspensionMeshes:suspensionCadModel?.drawables?.length||0,
+  selected:Boolean(selectedId),walk:walkMode,roomPreset:'r14-original'});
 })();

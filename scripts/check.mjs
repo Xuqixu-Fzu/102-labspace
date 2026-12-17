@@ -17,34 +17,38 @@ for (const [name,sha] of Object.entries({
    throw new Error('Unreviewed CAD payload: '+name);
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-const licenseSha='852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d';
-if (digest(await readFile(new URL('assets/THREE-LICENSE.txt', root)))!==licenseSha)
- throw new Error('Unexpected Three.js license text');
+// UI-only rounds must not replace models, scene positioning, camera or render materials.
+const original3d = {
+ 'src/labspace.js':'f7fcc8cbd6c2b0af5de10bec08e4fe4c9fb1f53ec6bd917dca67e8e409400ffb',
+ 'src/layout-data.js':'d5f595605fd666d562f51665b9816902fecbfbc861a227fcf03a9a46398265de',
+ 'src/pbr-renderer.js':'cf91b23daebeb08ca301d91d01a98e677ddf671476d0383a6f1374abd9a5b9b3',
+ 'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
+ 'assets/labspace-pbr-r160.js':'ac01055db135ac29c2d1d74b06bc0660d59de27edf3b1322c93cb765c7588f79',
+ 'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
+};
+for (const [name,sha] of Object.entries(original3d)) {
+ if (digest(await readFile(new URL(name, root)))!==sha) throw new Error('Protected original R14 file differs: '+name);
+}
 const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-9]{16}|课题组|门禁|总装配体--商家版|最新转悬台架)/i;
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
  if (blocked.test(await read(p))) throw new Error('Unscreened reference in public file: '+p);
 }
-const expectedRuntime=new Map([
- ['src/labspace.css','href'],
- ['src/layout-data.js','src'],
- ['src/labspace.js','src'],
- ['assets/labspace-pbr-r160.js','src'],
- ['assets/cad-payloads.js','data-src']
-]);
-const seenRuntime=new Set();
-for (const [, attribute, ref] of (await read('index.html')).matchAll(/(?:^|\s)(data-src|src|href)="([^"]+)"/g)) {
- const match=ref.match(/^\.\/([a-zA-Z0-9./-]+)\?v=([a-f0-9]{12})$/);
- if (!match) throw new Error('Runtime asset must be relative with a 12-character digest: '+ref);
- const [, path, key] = match;
- if (expectedRuntime.get(path)!==attribute || seenRuntime.has(path)) throw new Error('Unexpected runtime path or attribute: '+attribute+'='+ref);
- seenRuntime.add(path);
- if (key!==digest(await readFile(new URL(path,root))).slice(0,12)) throw new Error('Missing/stale runtime digest: '+ref);
+const html=await read('index.html');
+const expectedRuntime=['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const seenRuntime=[];
+for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
+ if (!m[1].startsWith('./')) throw new Error('Site asset must be relative: '+m[1]);
+ const url = new URL(m[1], root), key = url.searchParams.get('v');
+ if (!key || key!==digest(await readFile(url)).slice(0,12)) throw new Error('Missing/stale runtime digest: '+m[1]);
+ seenRuntime.push(m[1].split('?')[0].slice(2));
 }
-for (const path of expectedRuntime.keys()) if (!seenRuntime.has(path)) throw new Error('Missing runtime asset: '+path);
+if (JSON.stringify(seenRuntime)!==JSON.stringify(expectedRuntime) ||
+    !/<script defer src="\.\/assets\/cad-payloads\.js\?v=[a-f0-9]{12}"><\/script>/.test(html))
+ throw new Error('Original CAD must load on entry before the original renderer, without a click.');
 const git=spawnSync('git',['ls-files','-c','-o','-z','--exclude-standard'],{cwd:fileURLToPath(root),encoding:'utf8'});
 if (git.status===0) {
  const listed=new Set(git.stdout.split('\0').filter(Boolean));
  for (const p of listed) if (!entries.has(p)) throw new Error('Unexpected Git path: '+p);
  for (const p of entries) if (!listed.has(p)) throw new Error('Missing Git path: '+p);
 }
-console.log('Release checks passed: '+entries.size+' public files, all runtime digests, Three r160 license, and 2 unchanged CAD fingerprints.');
+console.log('Release checks passed: '+entries.size+' public files, all runtime digests, protected original R14 rendering, and automatic loading of both CAD models.');
