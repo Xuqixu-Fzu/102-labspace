@@ -44,10 +44,39 @@ try {
  await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
  const labelState=async()=>page.locator('#inspector [data-layer-field="purpose"]').evaluateAll(e=>e.map(x=>x.value));
- await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click();
+ assert.equal(await page.locator('body').getAttribute('data-lab-ui-mode'),'browse');
+ const lookup=page.locator('#uiObjectSearch');
+ await lookup.fill('安全帽');
+ const matches=page.locator('#uiSearchResults button');
+ assert.equal(await matches.count(),2);
+ await page.locator('[data-search-object="tool-rack-1"][data-search-layer="4"]').click();
+ const layer=page.locator('#uiBrowsePanel [data-ui-layer="4"]');
+ assert.match(await layer.innerText(),/日常安全帽4个/);
+ assert.equal(await layer.getAttribute('data-active'),'true');
+ assert.equal(await page.locator('#inspector').isVisible(),false);
+ const wall=await page.evaluate(()=>window.labspaceUI.read().selected.clearances);
+ assert(Math.abs(wall.doorway-0.0754810764)<1e-8&&Math.abs(wall.left-3.0128556417)<1e-8);
+ await page.locator('#uiMeasureQuick').click();
+ assert.equal(await page.locator('#uiMeasureQuick').getAttribute('aria-pressed'),'true');
+ await page.locator('#uiMeasureQuick').click();
+ assert.equal(await page.locator('#uiMeasureQuick').getAttribute('aria-pressed'),'false');
+ await lookup.fill('');
+ await page.locator('#uiEditMode').click();
+ assert.equal(await page.locator('body').getAttribute('data-lab-ui-mode'),'edit');
  const purposes=await labelState();
  assert.equal(purposes.length,5);
  assert.match(purposes[3],/安全帽/);
+ for(const [name,w,d] of [['转向试验台架','2.00','3.29'],['悬架试验台架','1.32','2.06']]){
+  const target=page.locator('#objectList .object-row').filter({hasText:name});
+  await target.click();
+  for(const [prop,label,value] of [['w','标称宽度',w],['d','标称长度',d]]){
+   const field=page.locator('#inspector [data-prop="'+prop+'"]');
+   assert.equal(await field.inputValue(),value);
+   assert.equal(await field.evaluate(input=>input.closest('.field').querySelector('label').textContent),label);
+  }
+ }
+ await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click(); await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click();
+
  await openPanel(page,'#uiDisplayMenu');
  await horizontalFit(page,'#uiDisplayMenu .ui-menu-panel');
  await page.locator('#realisticToggle').click();
@@ -103,8 +132,8 @@ try {
  await page.locator('#walkExitBtn').click();
  assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
  const narrow={};
- for(const width of [390,320]){
-  const phone=await browser.newContext({viewport:{width,height:844},isMobile:true,hasTouch:true,offline:true});
+ for(const [width,height] of [[390,844],[320,844],[844,390]]){
+  const phone=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,offline:true});
   const p=await phone.newPage();
   p.on('pageerror',error=>errors.push(String(error)));
   p.on('request',r=>{if(!r.url().startsWith('file:'))external.push(r.url());});
@@ -115,19 +144,24 @@ try {
   await p.keyboard.press('Escape');
   await openPanel(p,'#uiDisplayMenu');await horizontalFit(p,'#uiDisplayMenu .ui-menu-panel');
   await p.keyboard.press('Escape');
-  await openPanel(p,'#uiObjectDirectory');
-  await p.locator('#objectList .object-row').filter({hasText:'防护用品'}).click();
-  await p.locator('#uiShowDetails').click();
+  await p.locator('#uiObjectSearch').fill('压力传感器');
+  const target=p.locator('[data-search-object="tool-rack-3"][data-search-layer="2"]');
+  assert.equal(await target.count(),1);
+  await target.click();
   await horizontalFit(p,'#uiInspector');
   assert.equal(await p.locator('#uiShowDetails').getAttribute('aria-expanded'),'true');
+  assert.equal(await p.locator('#uiInspector').getAttribute('role'),'dialog');
+  assert(await p.locator('.workspace .sidebar.left').evaluate(el=>el.inert));
+  assert.match(await p.locator('#uiBrowsePanel [data-ui-layer="2"]').innerText(),/压力传感器/);
   await p.locator('#uiHideDetails').click();
   assert.equal(await p.locator('#uiInspector').isVisible(),false);
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'uiObjectSearch');
   narrow[width]={menusInsideViewport:true,details:true,objects:14};
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true};
- await writeFile(new URL('ui-shell-browser-check.json',qa),JSON.stringify(report,null,2));
+ await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {
  await browser.close();

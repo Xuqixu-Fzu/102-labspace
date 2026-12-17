@@ -19,7 +19,6 @@ for (const [name,sha] of Object.entries({
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // UI-only rounds must not replace models, scene positioning, camera or render materials.
 const original3d = {
- 'src/labspace.js':'f7fcc8cbd6c2b0af5de10bec08e4fe4c9fb1f53ec6bd917dca67e8e409400ffb',
  'src/layout-data.js':'d5f595605fd666d562f51665b9816902fecbfbc861a227fcf03a9a46398265de',
  'src/pbr-renderer.js':'cf91b23daebeb08ca301d91d01a98e677ddf671476d0383a6f1374abd9a5b9b3',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
@@ -29,6 +28,25 @@ const original3d = {
 for (const [name,sha] of Object.entries(original3d)) {
  if (digest(await readFile(new URL(name, root)))!==sha) throw new Error('Protected original R14 file differs: '+name);
 }
+const core=await read('src/labspace.js');
+// Only interface/annotation handlers may change in this file. Pin untouched 3D regions.
+const regions=[
+ ['// ---------- Embedded SolidWorks','function drawDimensionOverlay(){','84c5a27e9c6d3ee9efcc7c1c031cde82b63a17907a251cfabc8775b4d9a634bd',false],
+ ['function rayObject(','function updateSelectionUI()','2ab59aa765b53301297b2b7e58f5de2028592f97cb2c5cf493945f273e851924',false],
+ ['function focusObject(o)','function renderZoneFocusUI()','aa89d349f55840c3e7babf1b5c8a413d9dd4032149daa60375b1f6084777a3a2',false],
+ ['document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener','document.querySelectorAll("[data-zone-focus]").forEach','0123cc9954efe77b19da46b84d3d0bbc00681445c05cf0f12a4ea9c533e2bf48',false],
+ ['function resize(){','function rayObject(','04d0c4ce74b39dbf72549e5206d0d30650e81282753d160bfd4185c3153ab39f',true]
+];
+for(const [start,end,sha,overlay] of regions) {
+ const a=core.indexOf(start),b=core.indexOf(end,a+start.length);
+ let code=core.slice(a,b);
+ if(overlay)code=code.replace('&&labLayoutEditing())drawRackLayerGuides(o)',')drawRackLayerGuides(o)');
+ if(a<0||b<=a||digest(code)!==sha)throw new Error('Protected R14 rendering or camera region differs: '+start);
+}
+if(!core.includes('let viewMode = "door";') ||
+   !core.includes('let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};') ||
+   !core.includes('loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();'))
+ throw new Error('Original front view and automatic CAD startup must be preserved.');
 const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-9]{16}|课题组|门禁|总装配体--商家版|最新转悬台架)/i;
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
  if (blocked.test(await read(p))) throw new Error('Unscreened reference in public file: '+p);

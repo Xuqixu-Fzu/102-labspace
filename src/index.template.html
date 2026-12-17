@@ -178,22 +178,23 @@ html,body{background:var(--bg);color:var(--text)}
   }
 </style>
 </head>
-<body>
+<body data-lab-ui-mode="browse">
 <noscript>此布局工具需要浏览器开启 JavaScript。</noscript>
 <div class="app">
   <header class="topbar">
     <div class="brand"><div class="brandmark">L</div><div class="brandname">LABSPACE<span>LAB LAYOUT PLANNER</span></div></div>
-    <div class="ui-identity"><div class="top-title">102 实验室</div><div class="top-sub">三维布局平台</div></div>
+    <div class="ui-identity"><h1 class="top-title" style="margin:0">102 实验室</h1><div class="top-sub">三维布局平台</div></div>
     <div class="top-spacer"></div>
     <div class="status ui-original-badge">原版三维布局</div>
 
     <button class="btn" id="walkthroughBtn">第一人称漫游</button>
+    <button class="btn" id="uiEditMode" type="button" aria-pressed="false">编辑布局</button>
     <details class="ui-file-menu" id="uiFileMenu">
       <summary class="btn primary">布局文件</summary>
       <div class="ui-menu-panel">
-        <button class="btn" id="importBtn">导入布局</button>
+        <button class="btn ui-edit-only" id="importBtn">导入布局</button>
         <button class="btn" id="exportBtn">导出 JSON</button>
-        <button class="btn" id="saveBtn">保存到本机</button>
+        <button class="btn ui-edit-only" id="saveBtn">保存到本机</button>
       </div>
     </details>
     <input class="file-hidden" id="fileInput" type="file" accept=".json,application/json">
@@ -218,12 +219,18 @@ html,body{background:var(--bg);color:var(--text)}
         <button type="button" class="btn ghost zone-focus-cancel" id="clearZoneFocus" disabled>取消聚焦 · 显示全部</button>
       </section>
 
+      <div class="section ui-lookup">
+        <label for="uiObjectSearch">查找设备或层位</label>
+        <input id="uiObjectSearch" type="search" autocomplete="off" placeholder="例如：悬架、安全帽" aria-controls="uiSearchResults">
+        <div id="uiSearchResults" class="ui-search-results" hidden></div>
+        <span id="uiSearchAnnouncement" class="ui-search-announcement" role="status"></span>
+      </div>
       <details class="section ui-fold ui-directory" id="uiObjectDirectory" open>
         <summary>场景对象<small id="objectCount">0 个对象</small></summary>
         <div class="object-list" id="objectList"></div>
       </details>
 
-      <details class="section ui-fold" id="uiRoomSettings">
+      <details class="section ui-fold ui-edit-only" id="uiRoomSettings">
         <summary>空间参数<small>尺寸与网格</small></summary>
         <div class="field-grid">
           <div class="field"><label>房间宽度</label><div class="unit"><input id="roomW" type="number" min="4" max="40" step=".01" value="8.00"><em>m</em></div></div>
@@ -234,7 +241,7 @@ html,body{background:var(--bg);color:var(--text)}
         </div>
       </details>
 
-      <details class="section ui-fold" id="uiEquipmentLibrary">
+      <details class="section ui-fold ui-edit-only" id="uiEquipmentLibrary">
         <summary>设备库<small>添加对象</small></summary>
         <div class="palette">
           <button data-add="shelf"><span class="pict">▤</span>储物架</button>
@@ -263,8 +270,9 @@ html,body{background:var(--bg);color:var(--text)}
       <div id="rackPurposeOverflow" hidden aria-live="polite"></div>
       <div class="view-top">
         <div class="view-chip ui-scene-label"><strong>实验室总览</strong></div>
-        <div class="view-chip" id="roomSizeChip">8.00 m × 10.00 m</div>
-        <div class="view-chip" id="selectionChip">未选择对象</div><div class="view-chip" id="cadStatus">SolidWorks 装配体载入中…</div>
+        <div class="view-chip" id="roomSizeChip">尺寸读取中</div>
+        <div class="view-chip" id="selectionChip">未选择对象</div><div id="cadStatus" hidden>原台架模型载入中</div>
+        <div class="view-chip" id="uiModelsReady" title="转向 544、悬架 88 个原版网格" hidden>两套原模型已就绪</div>
       </div>
       <div class="ui-boot" id="uiBoot" role="status" aria-live="polite">
         <div class="ui-boot-message">
@@ -279,17 +287,18 @@ html,body{background:var(--bg);color:var(--text)}
         <button data-view="top" title="顶视图">顶视</button>
         <button data-view="front" title="正视图">正视</button>
         <button type="button" id="uiShowDetails" aria-controls="uiInspector" aria-expanded="false">对象详情</button>
+        <button type="button" id="uiMeasureQuick" aria-pressed="false" title="仅标出当前设备到四面墙的净距">净距</button>
         <details class="ui-display-menu" id="uiDisplayMenu">
           <summary>显示与标注</summary>
           <div class="ui-menu-panel">
 <button id="gridToggle" class="active">网格 ON</button>
         <button id="realisticToggle" aria-pressed="false" disabled title="写实渲染加载中，工程视图可继续使用">写实渲染 OFF</button>
 
-        <button id="clearanceToggle" class="active" title="显示或隐藏房间四边净距标注">四边净距 ON</button>
-        <button id="objectDimensionsToggle" class="active" title="显示或隐藏所有模型的总长、总宽、总高；架子额外显示每层高度（自动避让）">自身尺寸 ON</button>
-        <button id="rackMarkersToggle" class="active" title="显示或隐藏架子各层用途标识和层板分界线（自动避让）">层位标识 ON</button>
-            <div class="ui-history"><button id="undoBtn" title="Ctrl+Z">↶ 撤销</button>
-        <button id="redoBtn" title="Ctrl+Y / Ctrl+Shift+Z">↷ 重做</button></div>
+        <button id="clearanceToggle" class="active ui-edit-only" title="显示或隐藏房间四边净距标注">四边净距 ON</button>
+        <button id="objectDimensionsToggle" class="active ui-edit-only" title="显示或隐藏所有模型的总长、总宽、总高；架子额外显示每层高度（自动避让）">自身尺寸 ON</button>
+        <button id="rackMarkersToggle" class="active ui-edit-only" title="显示或隐藏架子各层用途标识和层板分界线（自动避让）">层位标识 ON</button>
+            <div class="ui-history"><button class="ui-edit-only" id="undoBtn" title="Ctrl+Z">↶ 撤销</button>
+        <button class="ui-edit-only" id="redoBtn" title="Ctrl+Y / Ctrl+Shift+Z">↷ 重做</button></div>
           </div>
         </details>
       </div>
@@ -342,11 +351,12 @@ html,body{background:var(--bg);color:var(--text)}
       </div>
       <section class="section">
         <div class="section-head ui-inspector-label"><div class="section-title">对象详情</div></div>
-        <div id="inspector">
-          <div class="inspector-empty">尚未选择对象。<br>请在左侧对象列表或三维视图中选择一个设备，以编辑其位置、尺寸和朝向。</div>
+        <div id="uiBrowsePanel">
+          <p class="inspector-empty">选中设备可看尺寸和用途，不会移动设备。</p>
         </div>
+        <div id="inspector" class="ui-edit-only"></div>
       </section>
-      <details class="section ui-fold" id="uiLayoutActions">
+      <details class="section ui-fold ui-edit-only" id="uiLayoutActions">
         <summary>布局操作</summary>
         <div class="field-grid">
           <div class="field full"><button class="btn" id="focusBtn">视角聚焦当前对象</button></div>
@@ -373,16 +383,228 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!app || !boot) return;
   const show = document.getElementById("uiShowDetails");
   const hide = document.getElementById("uiHideDetails");
+  const inspector = document.getElementById("uiInspector");
   const compact = matchMedia("(max-width: 960px)");
-  function details(open, focus = false) {
-    app.classList.toggle("ui-detail-open", open);
-    show.setAttribute("aria-expanded", String(open));
-    if (focus) (open ? hide : show).focus({preventScroll: true});
+  const model = window.labspaceUI;
+  if (!model) return;
+  const lookup = document.getElementById("uiObjectSearch");
+  const results = document.getElementById("uiSearchResults");
+  const announcement = document.getElementById("uiSearchAnnouncement");
+  const editor = document.getElementById("uiEditMode");
+  const measurement = document.getElementById("uiMeasureQuick");
+  const panel = document.getElementById("uiBrowsePanel");
+  let hit = null, returnFocus = null, updateScheduled = false, lastCatalogKey = "";
+  const get = id => document.getElementById(id);
+  function node(tag, content, className) {
+    const n = document.createElement(tag);
+    if (content !== null) n.textContent = content;
+    if (className) n.className = className;
+    return n;
   }
-  show.addEventListener("click", () => details(!app.classList.contains("ui-detail-open"), true));
-  hide.addEventListener("click", () => details(false, true));
+  function action(label, id, handler) {
+    const b = node("button", label, "btn");
+    b.type = "button";
+    b.id = id;
+    b.addEventListener("click",handler);
+    return b;
+  }
+  const editing = () => document.body.dataset.labUiMode === "edit";
+  function focusReturnTarget() {
+    let target = returnFocus?.node;
+    if (!target?.isConnected && returnFocus?.id) target = [...document.querySelectorAll("[data-object-id]")]
+      .find(b => b.dataset.objectId === returnFocus.id);
+    if (!target?.isConnected || !target.getClientRects().length) target = show.getClientRects().length ? show : editor;
+    target.focus({preventScroll:true});
+  }
+  function details(open, focus = false) {
+    const modal = open && compact.matches;
+    if (modal && !app.classList.contains("ui-detail-open")) {
+      const active = document.activeElement;
+      returnFocus = {node:active,id:active?.dataset.objectId};
+    }
+    app.classList.toggle("ui-detail-open", modal);
+    show.setAttribute("aria-expanded", String(modal));
+    const background = [app.querySelector(".topbar"),app.querySelector(".sidebar.left"),app.querySelector(".viewport")];
+    if (modal) {
+      inspector.setAttribute("role","dialog");
+      inspector.setAttribute("aria-modal","true");
+      if (focus) hide.focus({preventScroll:true});
+    } else {
+      inspector.removeAttribute("role");
+      inspector.removeAttribute("aria-modal");
+    }
+    for(const el of background) if(el) el.inert=modal;
+    if (focus && !modal) focusReturnTarget();
+  }
+  function setEdit(value) {
+    model.setEditing(value);
+    editor.setAttribute("aria-pressed",String(value));
+    editor.textContent=value?"结束编辑":"编辑布局";
+    measurement.hidden=value;
+    if (!compact.matches || !app.classList.contains("ui-detail-open")) editor.focus({preventScroll:true});
+    scheduleUpdate();
+  }
+  editor.addEventListener("click", () => setEdit(!editing()));
+  show.addEventListener("click", () => details(!app.classList.contains("ui-detail-open"),true));
+  hide.addEventListener("click", () => details(false,true));
   compact.addEventListener("change", () => details(false));
-  if (compact.matches) document.getElementById("uiObjectDirectory").open = false;
+  if (compact.matches) get("uiObjectDirectory").open = false;
+  document.addEventListener("labspace:detail-request", () => {
+    hit=null;
+    if(compact.matches) {
+      // The original directory rebuilds its row when selection changes.
+      if(!app.classList.contains("ui-detail-open")) {
+        details(true,true);
+        returnFocus={node:null,id:model.read().selected?.id};
+      }
+    }
+    scheduleUpdate();
+  });
+  const zoneLabels={test:"转悬试验区",pump:"泵站区",storage:"置物区",none:"未分区"};
+  const walls=[["doorway","门洞墙"],["rear","后墙"],["right","右墙"],["left","左墙"]];
+  const dim=n=>Number(n).toFixed(2);
+  const distance=n=>n<0?"越界 "+dim(-n)+" m":dim(n)+" m";
+  function measure(fromDetails=false) {
+    const active=model.toggleMeasurement();
+    if (fromDetails && active && compact.matches) {
+      details(false);
+      get("uiMeasureQuick").focus({preventScroll:true});
+      app.querySelector(".viewport").scrollIntoView({block:"nearest"});
+    }
+    scheduleUpdate();
+  }
+  measurement.addEventListener("click", () => measure());
+  function updateSummary(data) {
+    const item=data.selected;
+    const on=data.measured;
+    measurement.setAttribute("aria-pressed",String(on));
+    measurement.textContent=on?"收起净距":"净距";
+    const prior=get("uiWallDetails")?.open;
+    const focused=panel.contains(document.activeElement)?document.activeElement.id:null;
+    const view=node("div",null,"ui-object-summary");
+    if(!item){
+      view.append(node("p","选一个设备查看尺寸；找货架物品可直接搜索。","inspector-empty"));
+      panel.replaceChildren(view);
+      return;
+    }
+    const head=node("div",null,"ui-summary-head");
+    head.append(node("span",(zoneLabels[item.zone]||zoneLabels.none)+" · "+item.type),node("strong",item.name));
+    view.append(head,node("p","模型局部 X × Y × 高： "+item.dimensions.map(dim).join(" × ")+" m","ui-summary-dimensions"));
+    const actions=node("div",null,"ui-summary-actions");
+    actions.append(action("定位设备","uiSummaryFocus",()=>{
+      model.choose(item.id,true);
+      if(compact.matches){details(false);show.focus({preventScroll:true});app.querySelector(".viewport").scrollIntoView({block:"nearest"});}
+    }));
+    if(!editing()){
+      const mark=action(on?"收起净距":"图上标净距","uiSummaryMeasure",()=>measure(true));
+      mark.setAttribute("aria-pressed",String(on));
+      actions.append(mark);
+    }
+    const editHere=action(editing()?"结束编辑":"编辑参数","uiSummaryEdit",()=>{
+      const into=!editing();
+      setEdit(into);
+      if(into)requestAnimationFrame(()=>get("inspector").querySelector("select,input,button")?.focus());
+    });
+    actions.append(editHere);
+    view.append(actions);
+    if(item.layers.length){
+      const layers=node("ol",null,"ui-summary-layers");
+      layers.setAttribute("aria-label","货架层位用途");
+      item.layers.forEach((layer,index)=>{
+        const row=node("li",null);
+        row.dataset.uiLayer=String(index+1);
+        if(hit?.id===item.id&&hit.index===index){
+          row.dataset.active="true";
+          row.setAttribute("aria-current","true");
+        }
+        const contents=node("div",null);
+        contents.append(node("strong",layer.name),node("small",layer.purpose));
+        row.append(node("span",String(index+1)),contents);
+        layers.append(row);
+      });
+      view.append(layers);
+    }
+    const wallBlock=node("details",null,"ui-wall-distances");
+    wallBlock.id="uiWallDetails";
+    wallBlock.open=!!prior;
+    wallBlock.append(node("summary","到房间四面墙的净距"));
+    const table=node("dl",null);
+    for(const [key,label] of walls) {
+      const row=node("div",null);
+      row.append(node("dt",label),node("dd",distance(item.clearances[key])));
+      row.dataset.wall=key;table.append(row);
+    }
+    wallBlock.append(table,node("small","按布置模型的占地包络计算，不代表门洞通行宽度。"));
+    view.append(wallBlock);
+    panel.replaceChildren(view);
+    if (focused) get(focused)?.focus({preventScroll:true});
+  }
+  const normalize = value => String(value??"").normalize("NFKC").toLowerCase()
+    .replace(/o型圈/g,"o形圈").replace(/\s+/g,"");
+  function search(catalog) {
+    const q=normalize(lookup.value);
+    results.replaceChildren();
+    if(!q){ results.hidden=true;announcement.textContent="";return; }
+    results.hidden=false;
+    const matches=[];
+    for(const item of catalog){
+      if(normalize(item.name+" "+(zoneLabels[item.zone]||"")).includes(q))matches.push({item,index:null});
+      item.layers.forEach((layer,index)=>{
+        if(normalize(layer.name+" "+layer.purpose).includes(q))matches.push({item,layer,index});
+      });
+    }
+    announcement.textContent=matches.length?"找到 "+matches.length+" 项":"没有找到设备或层位";
+    if(!matches.length){results.append(node("p","没有找到，试试设备名或用品名。"));return;}
+    for(const {item,index,layer} of matches){
+      const b=node("button",null,"ui-search-hit");
+      b.type="button";
+      b.dataset.searchObject=item.id;
+      if(index!==null)b.dataset.searchLayer=String(index+1);
+      const info=node("span",null);
+      info.append(node("strong",layer?item.name+" · "+layer.name:item.name),
+                  node("small",item.visible?(layer?.purpose||zoneLabels[item.zone]||"设备"):"当前布局已隐藏"));
+      b.disabled=!item.visible;
+      b.append(info);
+      b.addEventListener("click",()=>{
+        if(!model.choose(item.id,false))return;
+        hit=index===null?null:{id:item.id,index};
+        updateSummary(model.read());
+        if(compact.matches){
+          details(true,true);
+          returnFocus={node:lookup,id:null};
+        }
+        inspector.scrollTop=0;
+        const match=panel.querySelector('li[data-active="true"]');
+        if(match)match.scrollIntoView({block:"nearest"});
+      });
+      results.append(b);
+    }
+  }
+  function scheduleUpdate() {
+    if(updateScheduled)return;
+    updateScheduled=true;
+    requestAnimationFrame(()=>{
+      updateScheduled=false;
+      const data=model.read();
+      if(hit&&data.selected?.id!==hit.id)hit=null;
+      updateSummary(data);
+      const key=JSON.stringify(data.catalog.map(o=>[o.id,o.name,o.zone,o.visible,o.layers]));
+      if(key!==lastCatalogKey){lastCatalogKey=key;if(lookup.value)search(data.catalog);}
+    });
+  }
+  lookup.addEventListener("input",()=>search(model.read().catalog));
+  lookup.addEventListener("keydown",event=>{
+    if(event.key==="Enter"){
+      const first=results.querySelector("button:not([disabled])");
+      if(first){event.preventDefault();first.click();}
+    }
+  });
+  document.addEventListener("labspace:ui",scheduleUpdate);
+  const views=[...document.querySelectorAll("[data-view]")];
+  const syncViews=()=>views.forEach(view=>view.setAttribute("aria-pressed",String(view.classList.contains("active"))));
+  for(const view of views)view.addEventListener("click",syncViews);
+  syncViews();
+  scheduleUpdate();
   const fileMenu = document.getElementById("uiFileMenu");
   const displayMenu = document.getElementById("uiDisplayMenu");
   const help = document.querySelector(".ui-view-help");
@@ -399,6 +621,12 @@ document.addEventListener("DOMContentLoaded", () => {
     button.addEventListener("click", () => { fileMenu.open = false; });
   });
   document.addEventListener("keydown", event => {
+    if(event.key==="Tab"&&app.classList.contains("ui-detail-open")){
+      const visible=[...inspector.querySelectorAll("button,input,summary,select,textarea,a")].filter(n=>!n.disabled&&n.getClientRects().length);
+      const a=visible[0],b=visible[visible.length-1];
+      if(event.shiftKey&&document.activeElement===a&&b){event.preventDefault();b.focus();}
+      if(!event.shiftKey&&document.activeElement===b&&a){event.preventDefault();a.focus();}
+    }
     if (event.key !== "Escape") return;
     const expanded = menus.find(menu => menu.open);
     if (expanded) {
@@ -419,6 +647,7 @@ document.addEventListener("DOMContentLoaded", () => {
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const toast = document.getElementById("toast");
         if (toast?.textContent.startsWith("悬架 STEP 已更新：")) toast.classList.remove("show");
+        get("uiModelsReady").hidden = false;
         boot.hidden = true;
       }));
       return;

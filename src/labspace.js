@@ -67,6 +67,10 @@ let showGrid = true;
 let showRoomClearanceHighlights = true;
 let showObjectDimensions = true;
 let showRackLayerMarkers = true;
+// Transient UI state; never serialized with the room or its objects.
+let uiMeasuredObjectId=null;
+const labLayoutEditing=()=>document.body.dataset.labUiMode==="edit";
+const notifyLabUI=()=>document.dispatchEvent(new Event("labspace:ui"));
 let viewMode = "door";
 let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};
 
@@ -559,9 +563,8 @@ function getRoomClearances(o){
   const xMax={distance:roomMaxX-maxX,a:[maxX,.075,xMaxAnchor[2]],b:[roomMaxX,.075,xMaxAnchor[2]]};
   const zMin={distance:minZ-roomMinZ,a:[zMinAnchor[0],.075,roomMinZ],b:[zMinAnchor[0],.075,minZ]};
   const zMax={distance:roomMaxZ-maxZ,a:[zMaxAnchor[0],.075,maxZ],b:[zMaxAnchor[0],.075,roomMaxZ]};
-  // Corrected mapping from the floor-plan review:
-  // X-min -> right wall; X-max -> left wall; Z-min -> doorway; Z-max -> rear wall.
-  return {right:xMin,left:xMax,doorway:zMin,rear:zMax};
+  // Both entry doors are on world X-min. Floor-plan Y grows towards world Z-min.
+  return {doorway:xMin,rear:xMax,right:zMax,left:zMin};
 }
 
 // ---------- Embedded SolidWorks STEP -> GLB assembly ----------
@@ -2954,12 +2957,14 @@ function drawDimensionOverlay(){
   const r=canvas.getBoundingClientRect();
   measureCtx.clearRect(0,0,r.width,r.height);
   const rackOverflow=document.getElementById('rackPurposeOverflow');
+  const editing=labLayoutEditing();
   const activeRack=objects.find(x=>x.id===selectedId);
-  if(rackOverflow && (!activeRack || !isObjectEffectivelyVisible(activeRack) || activeRack.type!=="shelf" || !showRackLayerMarkers))rackOverflow.hidden=true;
+  if(rackOverflow && (!editing || !activeRack || !isObjectEffectivelyVisible(activeRack) || activeRack.type!=="shelf" || !showRackLayerMarkers))rackOverflow.hidden=true;
 
   const ctx=measureCtx;
   ctx.save();ctx.lineCap="round";ctx.lineJoin="round";
-  const selectedObjects=selectedIds
+  const annotationIds=editing?selectedIds:(uiMeasuredObjectId===selectedId&&selectedId?[selectedId]:[]);
+  const selectedObjects=annotationIds
     .map(id=>objects.find(o=>o.id===id))
     .filter(o=>isObjectEffectivelyVisible(o));
   const drawArrow=(p,angle,color)=>{
@@ -2990,10 +2995,10 @@ function drawDimensionOverlay(){
 
     // Shelves retain their dedicated dimension/layer annotation layout.
     // All other objects use the standard length/width/height dimension routine.
-    if(o.type==="shelf"){
+    if(editing&&o.type==="shelf"){
       if(showRackLayerMarkers||showObjectDimensions)
         drawRackScreenAnnotations(ctx,o,r,drawArrow,true);
-    }else if(showObjectDimensions){
+    }else if(editing&&showObjectDimensions){
       const gap=Math.max(.16,Math.min(.38,Math.max(o.w,o.d)*.055));
       const wA=localPos(o,-o.w/2,o.h+.18,-o.d/2-gap),wB=localPos(o,o.w/2,o.h+.18,-o.d/2-gap);
       const wA0=localPos(o,-o.w/2,o.h+.02,-o.d/2),wB0=localPos(o,o.w/2,o.h+.02,-o.d/2);
@@ -3009,7 +3014,7 @@ function drawDimensionOverlay(){
 
     // Identical four-side clearance labels, dimension lines, arrows and pill styling
     // for racks and all other fixed objects.
-    if(o.clearanceVisible!==false&&showRoomClearanceHighlights){
+    if(editing?(o.clearanceVisible!==false&&showRoomClearanceHighlights):uiMeasuredObjectId===o.id){
       const clear=getRoomClearances(o);
       const clearanceLabel=(name,item)=>item.distance>=0
         ? name+"净距  "+item.distance.toFixed(2)+" m"
@@ -3017,7 +3022,7 @@ function drawDimensionOverlay(){
       const clearanceColor=(item,fallback)=>item.distance>=0?fallback:"#ff7777";
       drawDim(clear.left.a,clear.left.b,clearanceLabel("左墙",clear.left),clearanceColor(clear.left,"#e3a86d"),-25-lane);
       drawDim(clear.right.a,clear.right.b,clearanceLabel("右墙",clear.right),clearanceColor(clear.right,"#f0bd65"),25+lane);
-      drawDim(clear.doorway.a,clear.doorway.b,clearanceLabel("前侧",clear.doorway),clearanceColor(clear.doorway,"#65d8c4"),-25-lane);
+      drawDim(clear.doorway.a,clear.doorway.b,clearanceLabel("门洞墙",clear.doorway),clearanceColor(clear.doorway,"#65d8c4"),-25-lane);
       drawDim(clear.rear.a,clear.rear.b,clearanceLabel("后墙",clear.rear),clearanceColor(clear.rear,"#70b7ff"),25+lane);
     }
   });
@@ -3051,7 +3056,7 @@ function drawSceneFrame(){
         if(o.type==="rig")drawSteeringRigFallback(o);
       }
       if(!walkMode){
-        try{drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers)drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
+        try{drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers&&labLayoutEditing())drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
       }
     });
     if(!walkMode)drawDimensionOverlay();
@@ -3111,6 +3116,7 @@ function pickObject(ray){
 }
 function updateSelectionUI(){
   const primary=objects.find(o=>o.id===selectedId&&isObjectEffectivelyVisible(o));
+  if(uiMeasuredObjectId!==primary?.id)uiMeasuredObjectId=null;
   const count=selectedIds.length;
   $("#selectionChip").textContent=pumpEditState&&primary
     ? primary.name+" · 建模编辑"
@@ -3176,38 +3182,57 @@ function renderList(){
     wrap.className="object-row-wrap"+(o.visible===false?" is-hidden":"")+(zoneHidden?" is-zone-hidden":"");
     const b=document.createElement("button");
     b.type="button";
-    b.disabled=zoneHidden;
+    b.disabled=zoneHidden||o.visible===false;
+    b.dataset.objectId=o.id;
     b.className="object-row"+(selectedIds.includes(o.id)?" active":"");
     b.innerHTML=`<span class="object-icon">${typeIcons[o.type]||"□"}</span><span class="object-info"><span class="object-name">${escapeHtml(o.name)}</span><span class="object-meta">${typeNames[o.type]||o.type} · ${o.fixed?"固定":"可移动"}${o.visible===false?" · 已隐藏":zoneHidden?" · 分区外暂时隐藏":""}</span></span><span class="lock">${o.fixed?"▣":""}</span>`;
-    b.addEventListener("click",()=>{if(toggleObjectSelection(o.id))focusObject(o)});
-    if(o.type==="pump")b.addEventListener("dblclick",()=>enterPumpEditMode(o));
+    b.addEventListener("click",()=>{
+      if(labLayoutEditing()){
+        if(toggleObjectSelection(o.id))focusObject(o);
+      }else{
+        selectObject(o.id);
+        document.dispatchEvent(new Event("labspace:detail-request"));
+      }
+    });
+    if(o.type==="pump")b.addEventListener("dblclick",()=>{if(labLayoutEditing())enterPumpEditMode(o);});
+    const locate=document.createElement("button");
+    locate.type="button";locate.className="ui-locate";locate.textContent="定位";
+    locate.dataset.uiLocate=o.id;
+    locate.disabled=o.visible===false;
+    locate.setAttribute("aria-label","定位"+o.name);
+    locate.addEventListener("click",()=>revealUIObject(o.id,true));
     const toggle=document.createElement("label");
     toggle.className="model-visibility-switch";
     toggle.title=(o.visible===false?"显示":"隐藏")+"该模型";
     const input=document.createElement("input");
-    input.type="checkbox";input.checked=o.visible!==false;input.disabled=zoneHidden;
+    input.type="checkbox";input.checked=o.visible!==false;input.disabled=zoneHidden||!labLayoutEditing();
     input.setAttribute("aria-label",(o.visible===false?"显示":"隐藏")+o.name);
     input.addEventListener("change",e=>setObjectVisibility(o,e.target.checked));
     const slider=document.createElement("span");slider.className="slider";
     toggle.append(input,slider);
-    wrap.append(b,toggle);
+    wrap.append(b,locate,toggle);
     list.appendChild(wrap);
   });
+  notifyLabUI();
 }
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function ensureRackLayerFunctions(o){
+function readRackLayerFunctions(o){
   const defs=RACK_LAYER_DEFAULTS[o?.id];
   if(!defs)return [];
   const previous=Array.isArray(o.layerFunctions)?o.layerFunctions:[];
   const oldPublic=Number(o.rackLayerCatalogVersion)<RACK_LAYER_DEFAULT_VERSION
     || !Number.isFinite(Number(o.rackLayerCatalogVersion));
-  o.layerFunctions=defs.map((d,i)=>{
+  return defs.map((d,i)=>{
     const current=previous[i]||{};
     const legacyName="第"+(i+1)+"层";
     const name=(typeof current.name==="string" && (!oldPublic || current.name!==legacyName))?current.name:d.name;
     const purpose=(typeof current.purpose==="string" && (!oldPublic || current.purpose!==oldPublicRackPurposes[o.id]))?current.purpose:d.purpose;
     return {name,purpose,y:d.y};
   });
+}
+function ensureRackLayerFunctions(o){
+  if(!RACK_LAYER_DEFAULTS[o?.id])return [];
+  o.layerFunctions=readRackLayerFunctions(o);
   o.rackLayerCatalogVersion=RACK_LAYER_DEFAULT_VERSION;
   return o.layerFunctions;
 }
@@ -3269,6 +3294,8 @@ function drawRackLayerGuides(o){
 
 function renderInspector(){
   const host=$("#inspector"),o=objects.find(x=>x.id===selectedId&&isObjectEffectivelyVisible(x));
+  notifyLabUI();
+  if(!labLayoutEditing()){host.replaceChildren();return;}
   if(!o){host.innerHTML='<div class="inspector-empty">尚未选择对象。<br>请在左侧对象列表或三维视图中选择一个设备，以编辑其位置、尺寸和朝向。</div>';return;}
   if(pumpEditState&&o.type==="pump"&&o.id===pumpEditState.pumpId){renderPumpEditor(host,o);return;}
   const roomClearances=getRoomClearances(o);
@@ -3292,15 +3319,15 @@ function renderInspector(){
     </div>
     <div class="section-head" style="margin-top:18px"><div class="section-title">外形尺寸 / DIMENSIONS</div></div>
     <div class="field-grid">
-      <div class="field"><label>${o.type==="rig"?"房间X向占地宽度":"X 向宽度 W"}</label><div class="unit"><input data-prop="w" type="number" min=".1" step=".05" value="${(o.physicalW??o.w).toFixed(2)}"><em>m</em></div></div>
-      <div class="field"><label>${o.type==="rig"?"房间Y向占地长度":"Y 向进深 D"}</label><div class="unit"><input data-prop="d" type="number" min=".1" step=".05" value="${(o.physicalD??o.d).toFixed(2)}"><em>m</em></div></div>
+      <div class="field"><label>${Number.isFinite(o.physicalW)?"标称宽度":"局部 X 尺寸"}</label><div class="unit"><input data-prop="w" type="number" min=".1" step=".05" value="${(o.physicalW??o.w).toFixed(2)}"><em>m</em></div></div>
+      <div class="field"><label>${Number.isFinite(o.physicalD)?"标称长度":"局部 Y 尺寸"}</label><div class="unit"><input data-prop="d" type="number" min=".1" step=".05" value="${(o.physicalD??o.d).toFixed(2)}"><em>m</em></div></div>
       <div class="field"><label>高度 Z</label><div class="unit"><input data-prop="h" type="number" min=".1" step=".05" value="${o.h.toFixed(2)}"><em>m</em></div></div>
       <div class="field"><label>对象颜色</label><input data-prop="color" type="color" value="${o.color||"#87949a"}" style="height:34px;padding:3px"></div>
     </div>
     ${o.type==="shelf"?rackLayerEditorMarkup(o):""}
     <div class="section-head" style="margin-top:14px"><div class="section-title">房间四边净距 / ROOM CLEARANCES</div></div>
     <div class="toggle-row"><span>显示该模型四边净距高亮</span><input class="toggle" id="objectClearanceToggle" type="checkbox" ${o.clearanceVisible!==false?"checked":""}></div>
-    <div class="inspector-note" style="margin-top:8px">X 方向：前侧 <strong>${clearanceText(roomClearances.doorway)}</strong>　后墙 <strong>${clearanceText(roomClearances.rear)}</strong><br>Y 方向：右墙 <strong>${clearanceText(roomClearances.right)}</strong>　左墙 <strong>${clearanceText(roomClearances.left)}</strong><br><span style="color:#8b9bad">可移动和固定模型均可独立显示；依据旋转后的实际占地轮廓计算，越界时以红色标注。顶部「四边净距」开关仍可统一控制所有模型的高亮显示。</span></div>
+    <div class="inspector-note" style="margin-top:8px">X 方向：门洞墙 <strong>${clearanceText(roomClearances.doorway)}</strong>　后墙 <strong>${clearanceText(roomClearances.rear)}</strong><br>Y 方向：右墙 <strong>${clearanceText(roomClearances.right)}</strong>　左墙 <strong>${clearanceText(roomClearances.left)}</strong><br><span style="color:#8b9bad">可移动和固定模型均可独立显示；依据旋转后的实际占地轮廓计算，越界时以红色标注。顶部「四边净距」开关仍可统一控制所有模型的高亮显示。</span></div>
     <div class="toggle-row"><span>模型可见（关闭后隐藏三维模型）</span><input class="toggle" id="visibilityToggle" type="checkbox" ${o.visible!==false?"checked":""}></div>
     <div class="toggle-row"><span>固定位置（关闭后可拖动）</span><input class="toggle" id="fixedToggle" type="checkbox" ${o.fixed?"checked":""}></div>
     <div class="inspector-note">${escapeHtml(o.desc||"可移动设备。调整前请结合现场管线、供电和安全距离确认。")}</div>
@@ -3504,7 +3531,7 @@ function showToast(msg){
 canvas.addEventListener("contextmenu",e=>e.preventDefault());
 canvas.addEventListener("auxclick",e=>{if(e.button===1)e.preventDefault();});
 canvas.addEventListener("dblclick",e=>{
-  if(walkMode)return;
+  if(walkMode||!labLayoutEditing())return;
   const hit=pickObject(getRay(e.clientX,e.clientY));
   if(hit&&hit.type==="pump"){e.preventDefault();enterPumpEditMode(hit);}
 });
@@ -3520,7 +3547,7 @@ canvas.addEventListener("pointerdown",e=>{
   if(e.button===0){
     const o=pickObject(ray);
     if(o){
-      const movable=!o.fixed&&!(pumpEditState&&pumpEditState.pumpId===o.id);
+      const movable=labLayoutEditing()&&!o.fixed&&!(pumpEditState&&pumpEditState.pumpId===o.id);
       const hit=movable?intersectGround(ray):null;
       const rp=hit?worldToRoom(hit[0],hit[2]):null;
       dragState={
@@ -3555,7 +3582,10 @@ canvas.addEventListener("pointermove",e=>{
       dragState.kind="object";
       dragState.historyRecorded=false;
     }
-    if(dragState.kind!=="object")return;
+    if(distance>4&&dragState.kind==="pending-select"&&!labLayoutEditing()){
+      dragState={kind:"orbit",x:dragState.startX,y:dragState.startY};
+    }
+    if(dragState.kind!=="object"&&dragState.kind!=="orbit")return;
   }
   if(dragState.kind==="object"){
     const hit=intersectGround(getRay(e.clientX,e.clientY));
@@ -3608,7 +3638,7 @@ document.addEventListener("keydown",e=>{
     return;
   }
   const modifier=e.ctrlKey||e.metaKey;
-  if(modifier&&!e.altKey){
+  if(labLayoutEditing()&&modifier&&!e.altKey&&!e.target.matches?.("input,textarea,[contenteditable]")){
     const key=e.key.toLowerCase();
     if(key==="z"){
       e.preventDefault();
@@ -3637,8 +3667,10 @@ document.addEventListener("pointerlockerror",()=>{
 });
 function finishPointerInteraction(){
   if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
-  if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object"))
-    toggleObjectSelection(dragState.obj.id);
+  if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
+    if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
+    else selectObject(dragState.obj.id);
+  }
   dragState=null;
 }
 function cancelPointerInteraction(){
@@ -3712,7 +3744,7 @@ $("#resetBtn").addEventListener("click",()=>{
   $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
   camera={yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1,0]};showToast("已恢复原始布局");
 });
-function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the lower-left floor-plan corner; X points right, Y points from the doorway toward the rear wall, and Z is vertical; x/z are retained internally as X/Y floor coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
+function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the corner of the doorway wall and the right wall; plan X points from the doorway wall towards the rear wall, plan Y from the right wall towards the left wall, and Z is vertical. x/z retain the plan X/Y coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
 function saveLocal(){
   try{localStorage.setItem("labspace-public-layout-v1",JSON.stringify(snapshot()));showToast("布局已保存到本机浏览器");}
   catch(e){showToast("本地保存失败，请导出 JSON 备份");}
@@ -3840,7 +3872,7 @@ function downloadJSON(){
 $("#exportBtn").addEventListener("click",downloadJSON);
 $("#importBtn").addEventListener("click",()=>$("#fileInput").click());
 $("#fileInput").addEventListener("change",e=>{
-  const f=e.target.files[0];if(!f)return;
+  const f=e.target.files[0];if(!f||!labLayoutEditing()){e.target.value="";return;}
   const reader=new FileReader();reader.onload=()=>{
     try{
       let data=JSON.parse(reader.result);
@@ -3874,6 +3906,48 @@ try{
 }catch(e){}
 $("#roomW").value=room.w;$("#roomD").value=room.d;$("#roomH").value=room.h;$("#gridStep").value=room.grid;
 $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
+// UI-only accessors: copy display facts; reuse the existing focus and selection routines.
+function revealUIObject(id,focus=false){
+  const o=objects.find(item=>item.id===id&&item.visible!==false);
+  if(!o)return false;
+  if(activeZoneFocus&&o.zoneId!==activeZoneFocus)clearZoneFocus(false,false);
+  selectObject(o.id);
+  if(focus)focusObject(o);
+  return true;
+}
+function readLabUI(){
+  const o=objects.find(item=>item.id===selectedId&&isObjectEffectivelyVisible(item));
+  const clear=o?getRoomClearances(o):null;
+  const catalog=objects.map(item=>({
+    id:item.id,name:item.name,zone:item.zoneId,visible:item.visible!==false,layers:readRackLayerFunctions(item)
+  }));
+  return {
+    catalog,
+    selected:o?{
+      ...catalog.find(item=>item.id===o.id),type:typeNames[o.type]||o.type,fixed:o.fixed,
+      dimensions:[o.w,o.d,o.h],clearances:Object.fromEntries(Object.entries(clear).map(([name,item])=>[name,item.distance]))
+    }:null,
+    measured:!!o&&uiMeasuredObjectId===o.id&&!labLayoutEditing()
+  };
+}
+window.labspaceUI=Object.freeze({
+  read:readLabUI,
+  choose:revealUIObject,
+  setEditing(editing){
+    document.body.dataset.labUiMode=editing?"edit":"browse";
+    uiMeasuredObjectId=null;
+    if(!editing){pumpEditState=null;dragState=null;}
+    updateSelectionUI();
+  },
+  toggleMeasurement(){
+    if(labLayoutEditing())return false;
+    const o=objects.find(item=>item.id===selectedId&&isObjectEffectivelyVisible(item));
+    if(!o){showToast("先选中一个设备，再看它到墙边的净距");return false;}
+    uiMeasuredObjectId=uiMeasuredObjectId===o.id?null:o.id;
+    notifyLabUI();
+    return uiMeasuredObjectId!==null;
+  }
+});
 renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();
 window.labspaceStatus=()=>({objects:objects.length,
   steeringMeshes:cadModel?.drawables?.length||0,
