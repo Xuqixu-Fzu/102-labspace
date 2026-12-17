@@ -5,7 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LABSPACE ｜ 102 实验室布局平台</title>
-<link rel="stylesheet" href="./src/labspace.css?v=0e170759c48b">
+<link rel="stylesheet" href="./src/labspace.css?v=dae28514e78b">
 
 
 
@@ -179,37 +179,41 @@ html,body{background:var(--bg);color:var(--text)}
   }
 </style>
 </head>
-<body>
+<body data-workspace-mode="view">
 <noscript>此布局工具需要浏览器开启 JavaScript。</noscript>
 <div class="app">
   <header class="topbar">
     <div class="brand"><div class="brandmark">L</div><div class="brandname">LABSPACE<span>LAB LAYOUT PLANNER</span></div></div>
-    <div><div class="top-title">实验室三维空间规划</div><div class="top-sub">R14 · 原始三维布局</div></div>
+    <div class="workspace-title"><h1 class="top-title">102 实验室</h1><div class="top-sub">实验设备与空间布局</div></div>
     <div class="top-spacer"></div>
-    <div class="status">可离线 · 原始布局</div>
-
-    <button class="btn primary" id="walkthroughBtn">第一人称漫游</button>
-    <button class="btn" id="importBtn">导入布局</button>
-    <button class="btn" id="exportBtn">导出 JSON</button>
-    <button class="btn primary" id="saveBtn">保存布局</button>
+    <span class="status mode-badge" id="modeBadge" aria-live="polite">浏览模式</span>
+    <div class="workspace-actions" aria-label="工作区操作">
+      <button class="btn" id="walkthroughBtn" type="button">第一人称漫游</button>
+      <button class="btn primary" id="modeToggle" type="button" aria-pressed="false">编辑布局</button>
+    </div>
+    <div class="workspace-actions edit-only" aria-label="布局文件">
+      <button class="btn" id="importBtn" type="button">导入布局</button>
+      <button class="btn" id="exportBtn" type="button">导出 JSON</button>
+      <button class="btn primary" id="saveBtn" type="button">保存布局</button>
+    </div>
     <input class="file-hidden" id="fileInput" type="file" accept=".json,application/json">
   </header>
 
   <main class="workspace">
-    <aside class="sidebar left">
-      <section class="section">
+    <aside class="sidebar left" aria-label="实验室分区与设备目录">
+      <section class="section edit-only">
         <div class="section-head"><div class="section-title">空间参数 / ROOM</div><div class="section-hint">可调整</div></div>
         <div class="field-grid">
-          <div class="field"><label>房间宽度</label><div class="unit"><input id="roomW" type="number" min="4" max="40" step=".01" value="8.00"><em>m</em></div></div>
-          <div class="field"><label>房间进深</label><div class="unit"><input id="roomD" type="number" min="4" max="40" step=".01" value="10.00"><em>m</em></div></div>
-          <div class="field"><label>房间高度</label><div class="unit"><input id="roomH" type="number" min="2" max="10" step=".1" value="4.2"><em>m</em></div></div>
-          <div class="field"><label>网格间距</label><div class="unit"><input id="gridStep" type="number" min=".1" max="2" step=".1" value=".5"><em>m</em></div></div>
+          <div class="field"><label for="roomW">房间宽度</label><div class="unit"><input id="roomW" type="number" min="4" max="40" step=".01" value="7.58"><em>m</em></div></div>
+          <div class="field"><label for="roomD">房间进深</label><div class="unit"><input id="roomD" type="number" min="4" max="40" step=".01" value="9.60"><em>m</em></div></div>
+          <div class="field"><label for="roomH">房间高度</label><div class="unit"><input id="roomH" type="number" min="2" max="10" step=".1" value="4.2"><em>m</em></div></div>
+          <div class="field"><label for="gridStep">网格间距</label><div class="unit"><input id="gridStep" type="number" min=".1" max="2" step=".1" value=".5"><em>m</em></div></div>
           <div class="field full"><button class="btn" id="applyRoom">应用空间参数</button></div>
         </div>
       </section>
 
       <section class="section" id="zoneFocusSection">
-        <div class="section-head"><div class="section-title">分区聚焦 / ZONE FOCUS</div><div class="section-hint">临时显示模式</div></div>
+        <div class="section-head"><div class="section-title">实验室分区</div><div class="section-hint">选择后聚焦</div></div>
         <div class="zone-focus-grid">
           <button type="button" class="zone-focus-btn" data-zone-focus="pump" aria-pressed="false">
             <span class="zone-focus-icon">▰</span><span><strong>泵站区</strong><small>泵站及配套控制台</small></span><span class="zone-focus-count" id="zoneCount-pump">2</span>
@@ -221,12 +225,12 @@ html,body{background:var(--bg);color:var(--text)}
             <span class="zone-focus-icon">▤</span><span><strong>置物区</strong><small>三个工具架及中间固定柱</small></span><span class="zone-focus-count" id="zoneCount-storage">4</span>
           </button>
         </div>
-        <div class="zone-focus-status" id="zoneFocusStatus">未启用分区聚焦，当前显示全部模型。</div>
+        <div class="zone-focus-status" id="zoneFocusStatus" aria-live="polite">当前显示全部模型。</div>
         <button type="button" class="btn ghost zone-focus-cancel" id="clearZoneFocus" disabled>取消聚焦 · 显示全部</button>
       </section>
 
-      <section class="section">
-        <div class="section-head"><div class="section-title">设备库 / ADD OBJECT</div><div class="section-hint">点击添加</div></div>
+      <section class="section edit-only">
+        <div class="section-head"><div class="section-title">设备库</div><div class="section-hint">点击添加</div></div>
         <div class="palette">
           <button data-add="shelf"><span class="pict">▤</span>储物架</button>
           <button data-add="cabinet"><span class="pict">▥</span>工具柜</button>
@@ -245,38 +249,53 @@ html,body{background:var(--bg);color:var(--text)}
         </div>
       </section>
 
-      <section class="section">
-        <div class="section-head"><div class="section-title">场景对象 / OBJECTS</div><div class="section-hint" id="objectCount">0 个对象</div></div>
+      <details class="section object-directory">
+        <summary><span>设备目录</span><span class="section-hint" id="objectCount">0 个对象</span></summary>
         <div class="object-list" id="objectList"></div>
-      </section>
-      <div class="footer-note">坐标约定：O 为前侧与右墙交点 (0,0,0)；X 从前侧指向后墙，Y 从右墙指向左墙，Z 竖直向上。属性中的 X、Y 为设备中心相对 O 的地面坐标；选中设备后显示长(X)、宽(Y)、高(Z)及至坐标轴、四面边界的净距。</div>
+      </details>
+      <div class="footer-note edit-only">坐标约定：O 为前侧与右墙交点 (0,0,0)；X 从前侧指向后墙，Y 从右墙指向左墙，Z 竖直向上。属性中的 X、Y 为设备中心相对 O 的地面坐标；选中设备后显示长(X)、宽(Y)、高(Z)及至坐标轴、四面边界的净距。</div>
     </aside>
 
-    <section class="viewport">
+    <section class="viewport" aria-label="实验室三维浏览与测量">
       <canvas id="scene" aria-label="实验室三维空间视图"></canvas>
       <canvas id="threeScene" aria-hidden="true"></canvas>
       <canvas id="measureOverlay" aria-hidden="true"></canvas>
       <div id="rackPurposeOverflow" hidden aria-live="polite"></div>
       <div class="view-top">
-        <div class="view-chip"><strong>3D 编辑视图</strong>　透视空间</div>
-        <div class="view-chip" id="roomSizeChip">8.00 m × 10.00 m</div>
-        <div class="view-chip" id="selectionChip">未选择对象</div><div class="view-chip" id="cadStatus">SolidWorks 装配体载入中…</div>
+        <div class="view-chip view-kind"><strong class="view-only">空间总览</strong><strong class="edit-only">布局编辑</strong></div>
+        <div class="view-chip" id="roomSizeChip">7.58 m × 9.60 m</div>
+        <div class="view-chip" id="selectionChip">未选择对象</div><div class="view-chip" id="cadStatus" aria-live="polite">台架细节尚未载入</div>
       </div>
-      <div class="viewport-tools">
-        <button class="active" data-view="door">前侧视角</button>
-        <button data-view="3d">三维视角</button>
-        <button data-view="top">顶视图</button>
-        <button data-view="front">正视图</button>
-        <button id="gridToggle" class="active">网格 ON</button>
-        <button id="realisticToggle" aria-pressed="false" disabled title="写实渲染加载中，工程视图可继续使用">写实渲染 OFF</button>
-
-        <button id="clearanceToggle" class="active" title="显示或隐藏房间四边净距标注">四边净距 ON</button>
-        <button id="objectDimensionsToggle" class="active" title="显示或隐藏所有模型的总长、总宽、总高；架子额外显示每层高度（自动避让）">自身尺寸 ON</button>
-        <button id="rackMarkersToggle" class="active" title="显示或隐藏架子各层用途标识和层板分界线（自动避让）">层位标识 ON</button>
-        <button id="undoBtn" title="Ctrl+Z">↶ 撤销</button>
-        <button id="redoBtn" title="Ctrl+Y / Ctrl+Shift+Z">↷ 重做</button>
+      <div class="viewport-tools" role="group" aria-label="视角和显示选项">
+        <div class="camera-controls">
+          <button id="viewHomeBtn" type="button" title="返回实验室全景">总览</button>
+          <button data-view="top" type="button">顶视</button>
+          <button id="mobileDetailsToggle" type="button" aria-controls="workspaceInspector" aria-expanded="false">对象详情</button>
+          <details class="viewport-display">
+            <summary>显示</summary>
+            <div class="viewport-display-menu" role="group" aria-label="测量及渲染设置">
+              <button data-view="door" type="button">前侧视角</button>
+              <button data-view="3d" type="button" class="active">三维视角</button>
+              <button data-view="front" type="button">正视图</button>
+              <button id="gridToggle" type="button" class="active">网格 ON</button>
+              <button id="realisticToggle" type="button" aria-pressed="false" disabled title="写实渲染加载中，工程视图可继续使用">写实渲染 OFF</button>
+              <button id="clearanceToggle" type="button" title="显示或隐藏房间四边净距标注">四边净距 OFF</button>
+              <button id="objectDimensionsToggle" type="button" title="显示或隐藏所选模型尺寸">自身尺寸 OFF</button>
+              <button id="rackMarkersToggle" type="button" title="显示或隐藏所选置物架各层用途">层位标识 OFF</button>
+              <button id="cadLoadBtn" type="button" class="span-columns">载入台架细节</button>
+            </div>
+          </details>
+        </div>
+        <div class="zoom-tools" aria-label="视图缩放">
+          <button id="zoomOutBtn" type="button" aria-label="缩小视图" title="缩小">−</button>
+          <button id="zoomInBtn" type="button" aria-label="放大视图" title="放大">+</button>
+        </div>
+        <div class="edit-only edit-history">
+          <button id="undoBtn" type="button" title="Ctrl+Z">撤销</button>
+          <button id="redoBtn" type="button" title="Ctrl+Y / Ctrl+Shift+Z">重做</button>
+        </div>
       </div>
-      <div class="hintbar">前侧视角中左侧墙体自动隐藏，便于查看台架正面<br>左键拖空白处：旋转视角　滚轮：缩放<br>中键长按拖动：顺着屏幕方向平移　右键拖动：备用平移　解锁对象后可自由拖动<br>双击泵站：编辑试验平台、泵站电机两个组件　Ctrl+Z：撤销　Ctrl+Y：重做</div>
+      <div class="hintbar"><span class="view-only">拖动旋转 · 滚轮缩放 · 中键拖动平移</span><span class="edit-only">先解锁设备再移动 · 双击泵站编辑组成部件</span></div>
 
       <div id="walkIntro" hidden>
         <div class="walk-dialog">
@@ -318,31 +337,37 @@ html,body{background:var(--bg);color:var(--text)}
       </div>
     </section>
 
-    <aside class="sidebar right">
-      <section class="section">
-        <div class="section-head"><div class="section-title">属性检查器 / INSPECTOR</div><div class="section-hint">实时编辑</div></div>
+    <aside class="sidebar right" id="workspaceInspector" aria-labelledby="workspaceInspectorTitle">
+      <header class="inspector-drawer-head">
+        <h2 id="workspaceInspectorTitle"><span class="view-only">对象详情</span><span class="edit-only">布局属性</span></h2>
+        <button type="button" class="btn" id="mobileDetailsClose">收起</button>
+      </header>
+      <section class="section view-only">
+        <div id="browseInspector"><div class="inspector-empty">从场景或设备目录选择对象，即可查看尺寸及置物架层位。</div></div>
+      </section>
+      <section class="section edit-only">
         <div id="inspector">
           <div class="inspector-empty">尚未选择对象。<br>请在左侧对象列表或三维视图中选择一个设备，以编辑其位置、尺寸和朝向。</div>
         </div>
       </section>
-      <section class="section">
-        <div class="section-head"><div class="section-title">布局操作 / LAYOUT</div></div>
+      <section class="section edit-only">
+        <div class="section-head"><div class="section-title">布局操作</div></div>
         <div class="field-grid">
           <div class="field full"><button class="btn" id="focusBtn">视角聚焦当前对象</button></div>
           <div class="field full"><button class="btn" id="saveLocalBtn">保存到本机浏览器</button></div>
           <div class="field full"><button class="btn danger" id="resetBtn">恢复原始布局</button></div>
         </div>
       </section>
-      <div class="footer-note">公开版保留分区、拖动、尺寸和净距标注。房间、门口和设备按 R14 原版布置；公开版不附现场照片、平面图及具体库存。双击泵站可编辑组件；Ctrl+Z 撤销，Ctrl+Y 重做。布局仅保存在当前浏览器，也可导出 JSON。</div>
+      <div class="footer-note edit-only">布局只保存在当前浏览器，可导出 JSON 另存。Ctrl+Z 撤销，Ctrl+Y 重做。</div>
     </aside>
   </main>
 </div>
 
 <div class="toast" id="toast"></div>
 
-<script defer src="./assets/cad-payloads.js?v=17327b81db61"></script>
+<script id="cadPayloadLoader" type="application/json" data-src="./assets/cad-payloads.js?v=17327b81db61"></script>
 <script defer src="./src/layout-data.js?v=d5f595605fd6"></script>
-<script defer src="./src/labspace.js?v=f7fcc8cbd6c2"></script>
-<script defer src="./assets/labspace-pbr-r160.js?v=ac01055db135"></script>
+<script defer src="./src/labspace.js?v=951fb14323d9"></script>
+<script defer src="./assets/labspace-pbr-r160.js?v=2cd40d87e2b6"></script>
 </body>
 </html>
