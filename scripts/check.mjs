@@ -35,7 +35,7 @@ const regions=[
  ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","2e5d3cc35622968f5709c769a9fcab569b2bbdd652d2dfbb2083a523509765dc",false],
  ["    if(o.id===\"tool-rack-3\"){","      const addHorizontalCylinder=","fb0c403ee93a9793104c3859c0589062b454f603f03efd2a64894b7def0a10d4",false],
  ["    }else if(o.id===\"tool-rack-2\"){","      const binDepth=","fd8959289be4613d2814c86a0ced5c596216818d3fad7a134fabe91ab32ff9e2",false],
- ["    }else if(o.id===\"tool-rack-1\"){","      // Industrial hard hat","7959fb3f49b659b2ce398c101ea21fe249aa5bfc3d214b5a1fd917123dee680e",false],
+ ["    }else if(o.id===\"tool-rack-1\"){","      // Both rows use the true deck face","7959fb3f49b659b2ce398c101ea21fe249aa5bfc3d214b5a1fd917123dee680e",false],
  ["    }else{\n      // Generic shelf fallback","function drawDimensionOverlay(){","dff13f9989f9f035f016079ee01e7fbc459ba75ecfb3beae1dc3ee6459dd24a3",false],
  ['function rayObject(','function updateSelectionUI()','2ab59aa765b53301297b2b7e58f5de2028592f97cb2c5cf493945f273e851924',false],
  ['function focusObject(o)','function renderZoneFocusUI()','aa89d349f55840c3e7babf1b5c8a413d9dd4032149daa60375b1f6084777a3a2',false],

@@ -1831,6 +1831,111 @@ function makeStoragePegboard(){
   quad([[l,u,F],[l,u,B],[rr,u,B],[rr,u,F]],[0,1,0]);
   return createMesh(positions,normals,indices);
 }
+// Storage hard hats: molded outer skin, wall thickness, visor, suspended headband
+// and webbing. Dimensions here are display geometry, not a product specification.
+let storageHelmetMeshes;
+function makeStorageHelmetMeshes(){
+  const N=80,M=28,D=Math.PI*2;
+  const rings=(point,steps,inward=false)=>{
+    const p=[],n=[],k=[];
+    for(let i=0;i<=steps;i++){
+      const t=i/steps;
+      for(let j=0;j<N;j++){
+        const a=D*j/N,pos=point(t,a);
+        const before=point(Math.max(0,t-.0002),a),after=point(Math.min(1,t+.0002),a);
+        const right=point(t,a+.0002),left=point(t,a-.0002);
+        const normal=normalize(cross(after.map((v,h)=>v-before[h]),right.map((v,h)=>v-left[h])));
+        p.push(...pos);n.push(...normal.map(v=>v*(inward?-1:1)));
+      }
+    }
+    for(let i=0;i<steps;i++)for(let j=0;j<N;j++){
+      const a=i*N+j,b=i*N+(j+1)%N,c=a+N,d=b+N;
+      if(inward)k.push(a,b,c,b,d,c);else k.push(a,c,b,b,c,d);
+    }
+    return {p,n,k};
+  };
+  const join=(...chunks)=>{
+    const p=[],n=[],k=[];
+    for(const chunk of chunks){
+      const offset=p.length/3;
+      p.push(...chunk.p);n.push(...chunk.n);k.push(...chunk.k.map(i=>i+offset));
+    }
+    return createMesh(p,n,k);
+  };
+  const lower=a=>{
+    const s=Math.sin(a),c=Math.cos(a),front=Math.max(0,-s),rear=Math.max(0,s);
+    return .021+.012*front*front-.010*rear*rear+.016*Math.pow(Math.abs(c),4);
+  };
+  const wall=(inner,t,a)=>{
+    const u=t*.99995,c=Math.cos(a),s=Math.sin(a),b=Math.cos(u*Math.PI/2);
+    const swell=b*(1+.15*Math.sin(Math.PI*u));
+    const x=(.099-(inner?.0024:0))*swell*c;
+    const z=(.116-(inner?.0027:0))*swell*s+.004+.010*Math.sin(u*Math.PI/2);
+    const rise=Math.sin(u*Math.PI/2);
+    const crownRib=.0055*Math.exp(-(x*x)/.00020-Math.pow((z-.014)/.076,4))*Math.min(1,rise/.45);
+    const y=.154*rise+lower(a)*(1-rise)+crownRib-(inner?.0025*rise+.001*(1-rise):0);
+    return [x,y,z];
+  };
+  const bridge=(from,to,reverse=false)=>{
+    const p=[],n=[],k=[];
+    for(let j=0;j<N;j++){
+      const a=D*j/N,v=from(a),w=to(a),v2=from(a+.002);
+      const norm=normalize(cross(w.map((u,h)=>u-v[h]),v2.map((u,h)=>u-v[h])));
+      p.push(...v,...w);const face=reverse?norm.map(v=>-v):norm;n.push(...face,...face);
+      const u=j*2,r=((j+1)%N)*2;
+      if(reverse)k.push(u,r,u+1,u+1,r,r+1);else k.push(u,u+1,r,r,u+1,r+1);
+    }
+    return {p,n,k};
+  };
+  const cap=(inner)=>{
+    const p=[0,.1595-(inner?.0025:0),.014],n=[0,inner?-1:1,0],k=[];
+    for(let j=0;j<N;j++){
+      p.push(...wall(inner,1,D*j/N));n.push(0,inner?-1:1,0);
+      if(inner)k.push(0,1+j,1+(j+1)%N);else k.push(0,1+(j+1)%N,1+j);
+    }
+    return {p,n,k};
+  };
+  const shell=join(rings((t,a)=>wall(false,t,a),M),cap(false),
+    rings((t,a)=>wall(true,t,a),M,true),cap(true),bridge(a=>wall(true,0,a),a=>wall(false,0,a)));
+  const rimPoint=(a,out,bottom)=>{
+    const c=Math.cos(a),s=Math.sin(a),f=Math.max(0,-s);
+    const tip=f**6;
+    const px=c*(out?.110:.097);
+    const pz=.004+s*(out?.125:.113)- (out?.032*tip:0);
+    // The two ends of the lower rim contact the shelf; side cutouts clear the board.
+    const rimY=.011*Math.pow(Math.abs(c),1.6)+(bottom?0:.0038);
+    const innerY=lower(a)-(bottom?.0038:0);
+    return [px,out?rimY:innerY,pz];
+  };
+  const rim=join(bridge(a=>rimPoint(a,false,false),a=>rimPoint(a,true,false),true),
+    bridge(a=>rimPoint(a,true,true),a=>rimPoint(a,false,true),true),
+    bridge(a=>rimPoint(a,true,false),a=>rimPoint(a,true,true),true),
+    bridge(a=>rimPoint(a,false,true),a=>rimPoint(a,false,false),true));
+  // Open adjustable band inside the molded shell, not an opaque fill or a second dome.
+  const bandPoint=(a,out,bottom)=>{
+    const c=Math.cos(a),s=Math.sin(a);
+    return [c*(out?.090:.085),.041+(bottom?-.008:.012)-.005*Math.max(0,s),.007+s*(out?.105:.100)];
+  };
+  const band=join(bridge(a=>bandPoint(a,false,false),a=>bandPoint(a,true,false),true),
+    bridge(a=>bandPoint(a,true,true),a=>bandPoint(a,false,true),true),
+    bridge(a=>bandPoint(a,true,false),a=>bandPoint(a,true,true),true),
+    bridge(a=>bandPoint(a,false,true),a=>bandPoint(a,false,false),true));
+  const web=(axis,shift)=>{
+    const p=[],n=[],k=[],S=18,W=.015;
+    for(let i=0;i<=S;i++){
+      const q=-1+2*i/S,h=.047+(1-q*q)*.063+shift;
+      const u=axis===0?q*.086:q*.095;
+      for(const offset of [-W/2,W/2]){
+        p.push(axis===0?u:offset,h,axis===0?.012+offset:.008+u);
+        n.push(...normalize(axis===0?[.126*q/.086,1,0]:[0,1,.126*q/.095]));
+      }
+      if(i<S){const a=i*2;if(axis===0)k.push(a,a+1,a+2,a+1,a+3,a+2);else k.push(a,a+2,a+1,a+1,a+2,a+3);}
+    }
+    return {p,n,k};
+  };
+  return {shell,rim,band,web:join(web(0,0),web(1,.0018))};
+}
+
 function renderObject(o){
   const c=o.color||"#87949a",dark="#3b4a55",metal="#78868b",top="#c0c4bc";
   if(o.type==="shelf"){
@@ -1935,21 +2040,35 @@ function renderObject(o){
       addFrame([.10,.451,.902,1.354,1.880,2.181]);
       shelfYs.forEach(addDeck);
 
-      const addHorizontalCylinder=(x,y,length,radius,bodyColor,rodColor)=>{
-        part(o,x,y,0,radius,length,radius,bodyColor,Math.PI/2,0,"cylinder",Math.PI/2);
-        part(o,x-length*.39,y,0,radius*.48,length*.22,radius*.48,rodColor,Math.PI/2,0,"cylinder",Math.PI/2);
-        part(o,x+length*.43,y,0,radius*1.18,.045,radius*1.18,"#89969b",Math.PI/2,0,"cylinder",Math.PI/2);
-        part(o,x-length*.48,y,0,radius*1.12,.045,radius*1.12,"#59666d",Math.PI/2,0,"cylinder",Math.PI/2);
+      const addHorizontalCylinder=(x,z,length,radius,bodyColor)=>{
+        // The larger end caps share the rack's floor as their lower tangent.
+        const y=radius*1.14, axial=(cx,r,len,c)=>part(o,cx,y,z,r,len,r,c,Math.PI/2,0,"cylinder",Math.PI/2);
+        axial(x,radius,length*.76,bodyColor);
+        axial(x+length*.385,radius*1.14,.046,"#87979b");
+        axial(x-length*.385,radius*1.14,.047,"#67787f");
+        axial(x-length*.419,radius*.62,.048,"#9daaad");
+        axial(x-length*.457,radius*.38,.053,"#bbc5c5");
+        axial(x-length*.490,radius*.46,.019,"#77898e");
+        // The two capped ports stand on the cylinder housing.
+        for(const s of [-1,1]){
+          const px=x+s*length*.27;
+          part(o,px,y+radius+.002,z,.020,.012,.020,"#66777c",0,0,"cylinder");
+          part(o,px,y+radius+.012,z,.012,.008,.012,"#afbab7",0,0,"cylinder");
+        }
       };
-      addHorizontalCylinder(-.48,.205,.78,.075,"#6d7d84","#c2c9c9");
-      addHorizontalCylinder(.42,.205,.62,.060,"#71858b","#b9c2c4");
-      // Valve block and a small manifold with visible ports.
-      part(o,.80,.205,0,.30,.22,.40,"#68777d");
+      addHorizontalCylinder(-.48,.016,.78,.075,"#6d7d84");
+      addHorizontalCylinder(.42,-.087,.62,.060,"#71858b");
+      // The representative manifold rests on the floor beside the cylinders.
+      const manifoldZ=.115;
+      part(o,.80,.096,manifoldZ,.30,.192,.163,"#68777d");
       for(let i=0;i<4;i++){
         const px=.69+i*.073;
-        part(o,px,.326,-.08,.034,.035,.034,"#c0a66b",0,0,"cylinder");
-        part(o,px,.326,.08,.034,.035,.034,"#c0a66b",0,0,"cylinder");
-      }
+        for(const dz of [-.039,.039]){
+          part(o,px,.198,manifoldZ+dz,.022,.016,.022,"#8b8880",0,0,"cylinder");
+          part(o,px,.211,manifoldZ+dz,.014,.014,.014,"#bca671",0,0,"cylinder");
+          part(o,px,.219,manifoldZ+dz,.007,.006,.007,"#31393c",0,0,"cylinder");
+        }
+      };
 
       const addLabeledCase=(x,baseY,w,h,d,color,label)=>{
         const tagColor=label.includes("收纳箱")?"#c3ad78":(label.includes("预留")?"#8d9ca0":"#a8b5b8");
@@ -1958,54 +2077,117 @@ function renderObject(o){
       };
 
       [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,.507,.42,.33,.46,
+        addLabeledCase(x,shelfYs[0]+.028,.42,.33,.46,
           ["#53636b","#596c72","#485a62","#626e72"][i],
           ["配件 A","配件 B","配件 C","配件 D"][i]));
 
       [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,.959,.42,.33,.46,
+        addLabeledCase(x,shelfYs[1]+.028,.42,.33,.46,
           ["#59665f","#52616b","#69715f","#4d5e68"][i],
           ["收纳箱1","收纳箱2","收纳箱3","收纳箱4"][i]));
 
-      addLabeledCase(-.78,1.410,.38,.29,.46,"#c0a66b","收纳箱5");
-      addLabeledCase(-.37,1.410,.38,.29,.46,"#758b8d","电子元件");
+      addLabeledCase(-.78,shelfYs[2]+.028,.38,.29,.46,"#c0a66b","收纳箱5");
+      addLabeledCase(-.37,shelfYs[2]+.028,.38,.29,.46,"#758b8d","电子元件");
       const addGridBox=(x,baseY)=>{
         part(o,x,baseY+.08,0,.34,.16,.46,"#647176");
         part(o,x,baseY+.166,-.01,.35,.014,.47,"#879398");
         const front=-.46/2-.012;
         for(let ix=0;ix<5;ix++)part(o,x-.135+ix*.067,baseY+.08,front,.006,.125,.008,"#aeb8b8");
         for(let iy=0;iy<3;iy++)part(o,x,baseY+.035+iy*.043,front,.31,.006,.008,"#aeb8b8");
-        part(o,x,baseY+.08,front-.006,.10,.025,.008,"#d1d8d7");
+        part(o,x,baseY+.08,front-.003,.10,.025,.008,"#d1d8d7");
       };
-      addGridBox(.02,1.410);
-      addGridBox(.02,1.570);
-      // Same existing shared instrument envelope. The generic panels show the
-      // scope and supply categories, without brand, operating values or output traces.
-      const instrumentY=1.410+.032+.2025,face=-.23;
-      part(o,.59,instrumentY,0,.60,.405,.46,"#56636a");
-      part(o,.435,instrumentY,face-.010,.272,.245,.012,"#b7c0be");
-      part(o,.410,instrumentY+.020,face-.011,.194,.161,.010,"#27373e");
-      part(o,.410,instrumentY+.020,face-.017,.177,.144,.004,"#435b66");
-      for(let i=0;i<4;i++)part(o,.533,instrumentY-.073+i*.046,face-.013,.014,.014,.012,"#455560",Math.PI/2,0,"cylinder");
-      part(o,.738,instrumentY,face-.010,.272,.245,.012,"#a6b0ae");
-      part(o,.741,instrumentY+.064,face-.011,.164,.064,.008,"#354347");
-      part(o,.741,instrumentY+.064,face-.016,.144,.044,.004,"#485a55");
-      for(let i=0;i<3;i++){
-        const x=.652+i*.067;
-        part(o,x,instrumentY-.061,face-.012,.019,.014,.019,i===0?"#a06356":"#455055",Math.PI/2,0,"cylinder");
-        part(o,x,instrumentY-.061,face-.018,.009,.004,.009,"#263137",Math.PI/2,0,"cylinder");
+      addGridBox(.02,shelfYs[2]+.020);
+      addGridBox(.02,shelfYs[2]+.020+.173);
+      // Replace the old shared instrument block in renderObject() / tool-rack-3.
+      // The fixed dimensions below are display-proxy proportions within the old X/Z
+      // envelope, not measured instrument dimensions. No brands or operating values.
+      const instrumentDeckTop=shelfYs[2]+.020; // heavy addDeck: center +.010, thickness .020
+      const instrumentFootH=.018;
+      const instrumentFront=-.214;
+      const panelPart=(x,y,z,w,h,d,color,shape="box")=>
+        part(o,x,y,z,w,h,d,color,shape==="cylinder"?Math.PI/2:0,0,shape);
+      const feet=({x,w})=>{
+        const footX=w/2-.042,footZ=.155;
+        for(const dx of [-footX,footX])for(const z of [-footZ,footZ]){
+          // Deck board extends in rack-local z to +/-0.202 m; every foot lies fully on it.
+          part(o,x+dx,instrumentDeckTop+instrumentFootH/2,z,.038,instrumentFootH,.043,"#262a2a");
+        }
+      };
+      const enclosure=({x,w,h,faceColor,coverColor,screenCut})=>{
+        const y=instrumentDeckTop+instrumentFootH+h/2;
+        feet({x,w});
+        part(o,x,y,0,w,h,-2*instrumentFront,coverColor);
+        const l=x-(w-.012)/2,r=x+(w-.012)/2,b=y-(h-.014)/2,t=y+(h-.014)/2;
+        const insetFace=(x0,x1,y0,y1)=>{
+          part(o,(x0+x1)/2,(y0+y1)/2,instrumentFront-.003,x1-x0,y1-y0,.013,faceColor);
+        };
+        if(screenCut){
+          // Build around an actual opening instead of covering it with a solid face slab.
+          const [x0,x1,dy0,dy1]=screenCut,y0=y+dy0,y1=y+dy1;
+          insetFace(l,x0,b,t);insetFace(x1,r,b,t);
+          insetFace(x0,x1,b,y0);insetFace(x0,x1,y1,t);
+        }else insetFace(l,r,b,t);
+        part(o,x,y+h/2-.021,instrumentFront-.008,w-.038,.006,.010,"#d3d7d3");
+        const side=x+w/2+.001;
+        // Shallow side vents, connected to the body; no graphic overlays.
+        for(let i=0;i<5;i++)
+          part(o,side,y+h*.17-i*.014,.058,.004,.003,.123,"#636d70");
+        return {x,y,w,h,front:instrumentFront-.011};
+      };
+      const inputJack=(x,y,front,outer,insulator,opening)=>{
+        panelPart(x,y,front,.018,.009,.018,outer,"cylinder");
+        panelPart(x,y,front-.006,.012,.004,.012,insulator,"cylinder");
+        panelPart(x,y,front-.009,.0055,.003,.0055,opening,"cylinder");
+      };
+      // Scope: independent enclosure, anti-glare grille, soft keys, input collars.
+      const scopeUnit=enclosure({x:.435,w:.286,h:.214,faceColor:"#b9c1bf",coverColor:"#889497",
+        screenCut:[.318,.490,-.032,.070]});
+      const sy=scopeUnit.y,sf=scopeUnit.front;
+      const screenBezel=(x0,x1,dy0,dy1)=>
+        panelPart((x0+x1)/2,sy+(dy0+dy1)/2,sf-.001,x1-x0,dy1-dy0,.020,"#334047");
+      screenBezel(.305,.318,-.044,.082);screenBezel(.490,.503,-.044,.082);
+      screenBezel(.318,.490,-.044,-.032);screenBezel(.318,.490,.070,.082);
+      // The screen sits 15 mm behind the front lip of this display proxy (no physical claim).
+      const scopeGlassZ=instrumentFront-.003;
+      panelPart(.404,sy+.019,scopeGlassZ,.169,.099,.006,"#25383f");
+      // A faint idle graticule makes the scope legible without suggesting a measurement.
+      for(let j=-3;j<=3;j++)panelPart(.404+j*.020,sy+.019,scopeGlassZ-.003,.0009,.082,.0015,"#3c535b");
+      for(let j=-2;j<=2;j++)panelPart(.404,sy+.019+j*.016,scopeGlassZ-.003,.137,.0009,.0015,"#3c535b");
+      for(let j=0;j<4;j++)panelPart(.520,sy+.050-j*.024,sf-.004,.018,.012,.009,"#647475");
+      panelPart(.548,sy+.032,sf-.004,.028,.012,.028,"#566268","cylinder");
+      panelPart(.548,sy+.032,sf-.012,.020,.006,.020,"#303d43","cylinder");
+      panelPart(.337,sy-.071,sf-.004,.020,.013,.009,"#71827c");
+      inputJack(.387,sy-.070,sf-.006,"#9ea8a6","#6b7267","#2a3538");
+      inputJack(.429,sy-.070,sf-.006,"#9ea8a6","#606e76","#2a3538");
+      inputJack(.471,sy-.070,sf-.006,"#9ea8a6","#586a62","#2a3538");
+      // DC supply: its own shorter enclosure, inset display windows and binding posts.
+      const supplyUnit=enclosure({x:.742,w:.278,h:.188,faceColor:"#afb7b3",coverColor:"#7c898d"});
+      const py=supplyUnit.y,pf=supplyUnit.front;
+      panelPart(.704,py+.040,pf,.159,.061,.014,"#39464a");
+      for(const x of [.664,.743]){
+        panelPart(x,py+.040,pf-.007,.066,.041,.005,"#243539");
+        panelPart(x,py+.041,pf-.010,.057,.030,.003,"#43554b");
       }
+      for(const y of [py+.037,py-.009]){
+        panelPart(.837,y,pf-.004,.030,.014,.030,"#556068","cylinder");
+        panelPart(.837,y,pf-.013,.023,.008,.023,"#334045","cylinder");
+        panelPart(.837,y+.007,pf-.018,.003,.009,.002,"#a8afac");
+      }
+      panelPart(.632,py-.041,pf-.003,.015,.024,.008,"#4b5657");
+      inputJack(.684,py-.052,pf-.007,"#846159","#a05b4f","#342d2c");
+      inputJack(.731,py-.052,pf-.007,"#68776b","#54806b","#263a32");
+      inputJack(.778,py-.052,pf-.007,"#565b5a","#363d3e","#20272a");
 
       [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,1.936,.385,.23,.46,
+        addLabeledCase(x,shelfYs[3]+.028,.385,.23,.46,
           ["#59646a","#6b756f","#4e6069","#68726b"][i],"预留箱"+(i+1)));
 
       [-.78,-.40,-.02].forEach((x,i)=>
-        addLabeledCase(x,2.238,.335,.21,.45,
+        addLabeledCase(x,shelfYs[4]+.028,.335,.21,.45,
           ["#5a666b","#68746e","#4e5e67"][i],"顶部预留"+(i+1)));
-      // Three compact rope coils approximate the 645 × 460 × 225 mm hanging-rope bundle.
-      [2.282,2.352,2.422].forEach(y=>
-        part(o,.58,y,0,.645,.070,.46,"#8a795f",0,0,"ropeCoil"));
+      // The existing rope bundle rests on the board; consecutive torus cross-sections are tangent.
+      [0,1,2].map(i=>shelfYs[4]+.020+.032+.064*i).forEach(y=>
+        part(o,.58,y,0,.645,.20,.46,"#8a795f",0,0,"ropeCoil"));
 
       // Rear X-bracing is kept behind the storage boxes, with no central divider.
       part(o,0,1.27,zF-.012,innerW*.94,.018,.018,"#69737a",0,0,.16);
@@ -2039,16 +2221,16 @@ function renderObject(o){
         // Keep the two documented reserve bins visibly empty; the fittings in
         // the other trays remain the original representative models, not inventory.
         if(!reserved)for(let k=0;k<4;k++)
-          part(o,x-w*.30+k*w*.20,baseY+.044,-d*.12+(k%2)*d*.24,.014,.030,.014,
+          part(o,x-w*.30+k*w*.20,baseY+.035,-d*.12+(k%2)*d*.24,.014,.030,.014,
             ["#b7bec1","#858f95","#c0a66b","#9da8ad"][k],0,0,"cylinder");
       };
       const binWidth=.234, binGap=(innerW-4*binWidth)/5, binPitch=binWidth+binGap;
       const binXs=[-1.5*binPitch,-.5*binPitch,.5*binPitch,1.5*binPitch];
       // Three lower rows: 4 × 234 × 500 × 140 mm boxes per level.
       const binRows=[
-        {base:.030,label:["常用螺栓","其他螺栓","直接/转接头","三通/变径"]},
-        {base:.310,label:["螺母","弯头接头","垫片/销钉","快速接头"]},
-        {base:.685,label:["常用O形圈","密封圈","预留盒1","预留盒2"]}
+        {base:.029,label:["常用螺栓","其他螺栓","直接/转接头","三通/变径"]},
+        {base:levelDecks[0]+.020,label:["螺母","弯头接头","垫片/销钉","快速接头"]},
+        {base:levelDecks[1]+.020,label:["常用O形圈","密封圈","预留盒1","预留盒2"]}
       ];
       binRows.forEach((row,ri)=>binXs.forEach((x,i)=>
         addOpenBin(x,row.base,binWidth,.14,binDepth,
@@ -2066,82 +2248,202 @@ function renderObject(o){
       for(const x of [-innerW*.47,innerW*.47])
         part(o,x,boardY,boardZ-.003,.018,boardH+.02,.018,"#576169");
 
-      const toolFront=boardZ-.060;
-      const addHook=(x,y,span=.050)=>{
-        part(o,x,y,boardZ-.013,.012,.024,.010,"#adb6ba");
-        part(o,x-span*.22,y-.028,toolFront+.010,.012,.052,.012,"#adb6ba");
-        part(o,x+span*.22,y-.028,toolFront+.010,.012,.052,.012,"#adb6ba");
+      const boardFace=boardZ-.013, toolFront=boardFace-.047;
+      const toolSteel="#aab6ba", grindSteel="#d2d9d8", darkSteel="#47565b", hookSteel="#88999e";
+      const rodOnBoard=(a,b,r,color=toolSteel)=>{
+        const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
+        const length=Math.hypot(dx,dy,dz);
+        if(length<1e-7)return;
+        part(o,(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,r,length,r,color,
+          Math.atan2(dz,Math.hypot(dx,dy)),Math.atan2(-dx,dy),"cylinder");
+      };
+      const bentRod=(nodes,r,color=hookSteel)=>{
+        for(let i=1;i<nodes.length;i++)rodOnBoard(nodes[i-1],nodes[i],r,color);
+        for(let i=1;i<nodes.length-1;i++)
+          part(o,...nodes[i],2*r,2*r,2*r,color,0,0,"sphere");
+      };
+      const pinHole=(x,y)=>{
+        const sx=(1.134*.88/11)*(innerW-.045)/1.089, sy=(boardH-.070)/8;
+        return [(Math.max(0,Math.min(11,Math.round(x/sx+5.5)))-5.5)*sx,
+          boardY+Math.max(-4,Math.min(4,Math.round((y-boardY)/sy)))*sy];
+      };
+      // The shank occupies a real 10 mm hole; tube bends are continuous,
+      // seating below the shoulder, pivot or battery rather than floating.
+      const hook=(x,y,z)=>{
+        const [hx,hy]=pinHole(x,y+.035);
+        bentRod([[hx,hy,boardFace+.018],[hx,hy,boardFace-.010],
+          [x,y,z+.013],[x,y,z-.012],[x,y+.012,z-.015]],.0035);
+      };
+      const fork=(x,y,z,span)=>{
+        const [hx,hy]=pinHole(x,y+.030);
+        const bridgeZ=z+.028;
+        bentRod([[hx,hy,boardFace+.018],[hx,hy,boardFace-.010],[x,y,bridgeZ]],.0035);
+        rodOnBoard([x-span,y,bridgeZ],[x+span,y,bridgeZ],.0035,hookSteel);
+        for(const d of [-span,span])
+          bentRod([[x+d,y,bridgeZ],[x+d,y,z-.013],[x+d,y+.013,z-.016]],.0035);
+      };
+      const yShaft=(x,y,z,r,h,color)=>part(o,x,y,z,r,h,r,color,0,0,"cylinder");
+      const zFace=(x,y,z,r,h,color)=>part(o,x,y,z,r,h,r,color,Math.PI/2,0,"cylinder");
+      const grip=(x,y,z,h,r,color)=>{
+        // A continuous molded handle, with longitudinal fluting and round ends.
+        const mesh=renderObject.__labspaceToolGrip ??= (() => {
+          const rows=[[-.51,.0],[-.50,.25],[-.47,.50],[-.43,.70],[-.36,.84],
+            [-.26,.92],[-.14,.98],[.0,1],[.17,.96],[.29,.86],[.37,.73],
+            [.43,.56],[.47,.37],[.485,.0]];
+          const pp=[],nn=[],ii=[],N=36;
+          for(let i=0;i<rows.length;i++){
+            const [y,R]=rows[i],a=rows[Math.max(0,i-1)],b=rows[Math.min(rows.length-1,i+1)];
+            for(let j=0;j<N;j++){
+              const t=j/N*Math.PI*2,c=Math.cos(t),s=Math.sin(t);
+              const flutes=1-.060*Math.cos(6*t)*Math.sin(Math.PI*(y+.51))**2;
+              pp.push(R*flutes*c,y,R*flutes*s);
+              nn.push(...normalize([(b[0]-a[0])*c,a[1]-b[1],(b[0]-a[0])*s]));
+              if(i>0){const A=(i-1)*N+j,B=(i-1)*N+(j+1)%N,C=i*N+j,D=i*N+(j+1)%N;
+                ii.push(A,C,B,B,C,D);}
+            }
+          }
+          return createMesh(pp,nn,ii);
+        })();
+        const pt=localPos(o,x,y,z);
+        drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw),color,false);
       };
       const addScrewdriver=(x,y,handleColor)=>{
-        addHook(x,y+.13,.040);
-        // Rounded insulated grip, collar, steel shank and a distinct driver tip.
-        part(o,x,y+.056,toolFront,.022,.108,.022,handleColor,0,0,"cylinder");
-        part(o,x,y+.010,toolFront,.022,.018,.022,"#263238",0,0,"sphere");
-        part(o,x,y+.111,toolFront,.016,.014,.016,"#aeb8bb",0,0,"cylinder");
-        part(o,x,y+.205,toolFront,.0065,.176,.0065,"#c7d0d2",0,0,"cylinder");
-        part(o,x,y+.300,toolFront,.0045,.020,.0045,"#626e73",0,0,"cylinder");
-        // Two shallow grip bands make the handle read as molded rubber rather than a cuboid.
-        part(o,x,y+.036,toolFront,.0225,.005,.0225,"#45525a",0,0,"cylinder");
-        part(o,x,y+.077,toolFront,.0225,.005,.0225,"#45525a",0,0,"cylinder");
+        // Shaft points down; a fork under the enlarged insulated shoulder restrains it.
+        const z=toolFront;
+        grip(x,y+.177,z,.102,.016,handleColor);
+        yShaft(x,y+.120,z,.012,.017,handleColor);
+        yShaft(x,y+.102,z,.008,.014,darkSteel);
+        yShaft(x,y+.057,z,.0038,.077,grindSteel);
+        rodOnBoard([x,y+.006,z],[x,y+.020,z],.0027,darkSteel);
+        fork(x,y+.1085,z,.008);
+      };
+      // True extruded outlines, not rectangles with decorative marks for cuts.
+      const toolMesh=renderObject.__labspaceToolMesh ??= (() => {
+        const profile=(input,t)=>{
+          const q=input.slice(), area=q.reduce((s,a,i)=>{
+            const b=q[(i+1)%q.length];return s+a[0]*b[1]-b[0]*a[1];
+          },0);
+          if(area<0)q.reverse();
+          const p=[],n=[],ids=[],front=-t/2,back=t/2,edge=(a,b,c)=>
+            (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+          const push=(v,norm)=>{p.push(...v);n.push(...norm);};
+          for(const z of [front,back])
+            for(const a of q)push([...a,z],[0,0,z===front?-1:1]);
+          const rem=q.map((_,i)=>i),num=q.length;
+          while(rem.length>=3){
+            let found=false;
+            for(let j=0;j<rem.length;j++){
+              const b=rem[j],a=rem[(j+rem.length-1)%rem.length],c=rem[(j+1)%rem.length];
+              if(edge(q[a],q[b],q[c])<=1e-11)continue;
+              if(rem.some(k=>k!==a&&k!==b&&k!==c&&edge(q[a],q[b],q[k])>=-1e-11&&
+                edge(q[b],q[c],q[k])>=-1e-11&&edge(q[c],q[a],q[k])>=-1e-11))continue;
+              ids.push(c,b,a,num+a,num+b,num+c);rem.splice(j,1);found=true;break;
+            }
+            if(!found)break;
+          }
+          for(let i=0;i<num;i++){
+            const a=q[i],b=q[(i+1)%num],nn=Math.hypot(b[0]-a[0],b[1]-a[1]),
+              normal=[(b[1]-a[1])/nn,(a[0]-b[0])/nn,0],base=p.length/3;
+            push([...a,front],normal);push([...b,front],normal);
+            push([...b,back],normal);push([...a,back],normal);
+            ids.push(base,base+1,base+2,base,base+2,base+3);
+          }
+          return createMesh(p,n,ids);
+        };
+        const ring=(r,inside,t)=>{
+          const p=[],n=[],ids=[];
+          const point=(a,R,z)=>[R*Math.cos(a),R*Math.sin(a),z];
+          for(let i=0;i<32;i++){
+            const a=i*Math.PI/16,b=(i+1)*Math.PI/16,m=(a+b)/2,z=t/2,N=[Math.cos(m),Math.sin(m),0];
+            const of=point(a,r,-z),of2=point(b,r,-z),if1=point(a,inside,-z),if2=point(b,inside,-z);
+            const ob=point(a,r,z),ob2=point(b,r,z),ib=point(a,inside,z),ib2=point(b,inside,z);
+            const q=(v,nn)=>{const k=p.length/3;for(const t of v){p.push(...t);n.push(...nn);}
+              ids.push(k,k+1,k+2,k,k+2,k+3);};
+            q([of,if1,if2,of2],[0,0,-1]); q([ob,ob2,ib2,ib],[0,0,1]);
+            q([of,of2,ob2,ob],N);q([if1,ib,ib2,if2],N.map(v=>-v));
+          }
+          return createMesh(p,n,ids);
+        };
+        return {
+          wrench:profile([[-.010,.042],[.010,.044],[.013,.202],[.026,.219],[.032,.244],
+            [.027,.270],[.016,.278],[.013,.252],[.005,.241],[-.009,.242],[-.017,.253],
+            [-.017,.275],[-.029,.271],[-.034,.249],[-.030,.224],[-.016,.203]],.012),
+          ring:ring(.021,.011,.013),
+          hammer:profile([[-.077,.208],[-.059,.194],[-.025,.192],[.006,.196],[.027,.193],
+            [.056,.179],[.067,.187],[.052,.216],[.021,.234],[-.046,.237],[-.062,.246],[-.077,.242]],.032),
+          jawA:profile([[-.011,.133],[.010,.143],[.014,.175],[.011,.210],[.005,.251],
+            [.001,.258],[-.008,.246],[-.014,.221],[-.021,.170]],.012),
+          jawB:profile([[.011,.133],[-.009,.145],[-.010,.176],[.000,.205],[.009,.243],
+            [.014,.255],[.020,.253],[.023,.231],[.024,.185],[.021,.153]],.012)
+        };
+      })();
+      const faceTool=(m,x,y,z,color)=>{
+        const pt=localPos(o,x,y,z);
+        drawMesh(m,modelMatrix(...pt,1,1,1,o.yaw),color,false);
       };
       const addWrench=(x,y)=>{
-        addHook(x,y+.12,.060);
-        // Slim forged handle with a recognisable open jaw at its upper end.
-        part(o,x,y+.145,toolFront,.010,.250,.010,"#c5ced0",0,0,"cylinder");
-        part(o,x-.016,y+.294,toolFront,.012,.060,.014,"#c5ced0",0,.30,"box");
-        part(o,x+.016,y+.294,toolFront,.012,.060,.014,"#c5ced0",0,-.30,"box");
-        part(o,x,y+.265,toolFront,.040,.012,.014,"#c5ced0");
-        // Small lower ring end and its dark opening.
-        part(o,x,y+.026,toolFront,.040,.026,.014,"#c5ced0");
-        part(o,x,y+.026,toolFront-.009,.020,.012,.006,"#343e43");
+        // Ring end up, on the through-hook. Open jaws face down, with a real cut-out.
+        const z=toolFront;
+        const point=localPos(o,x,y+.302,z);
+        drawMesh(toolMesh.wrench,modelMatrix(...point,1,1,1,o.yaw,0,Math.PI),toolSteel,false);
+        faceTool(toolMesh.ring,x,y+.277,z,grindSteel);
+        hook(x,y+.2845,z);
       };
       const addHammer=(x,y)=>{
-        addHook(x,y+.14,.060);
-        part(o,x,y+.105,toolFront,.013,.190,.013,"#9b704e",0,0,"cylinder");
-        part(o,x,y+.025,toolFront,.017,.030,.017,"#39464b",0,0,"cylinder");
-        part(o,x,y+.222,toolFront,.126,.044,.040,"#aeb9bc");
-        part(o,x-.069,y+.222,toolFront,.030,.034,.036,"#9ca8ac");
-        part(o,x+.069,y+.222,toolFront,.026,.030,.034,"#9ca8ac");
-        part(o,x,y+.190,toolFront,.026,.018,.026,"#7e8b90");
+        const z=toolFront-.013;
+        const a=[x-.008,y+.018,z],b=[x+.002,y+.215,z];
+        rodOnBoard(a,b,.011,"#746351");
+        part(o,x-.007,y+.065,z,.027,.116,.023,"#515956",0,-.035,"box");
+        faceTool(toolMesh.hammer,x,y,z,toolSteel);
+        rodOnBoard([x-.082,y+.222,z],[x-.064,y+.222,z],.017,grindSteel);
+        fork(x,y+.189,z,.022);
       };
       const addPliers=(x,y,handleColor)=>{
-        addHook(x,y+.13,.060);
-        // Two separated rubber grips, steel jaws and a visible pivot rivet.
-        part(o,x-.023,y+.073,toolFront,.022,.150,.020,handleColor,0,.20,"box");
-        part(o,x+.023,y+.073,toolFront,.022,.150,.020,handleColor,0,-.20,"box");
-        part(o,x-.010,y+.205,toolFront,.014,.118,.014,"#c4cdcf",0,-.12,"box");
-        part(o,x+.010,y+.205,toolFront,.014,.118,.014,"#c4cdcf",0,.12,"box");
-        part(o,x,y+.164,toolFront-.014,.019,.014,.012,"#aeb8bb",0,0,"cylinder");
-        part(o,x,y+.164,toolFront-.022,.008,.006,.006,"#465158",0,0,"cylinder");
+        const z=toolFront;
+        faceTool(toolMesh.jawA,x,y,z-.003,toolSteel);
+        faceTool(toolMesh.jawB,x,y,z+.003,grindSteel);
+        zFace(x,y+.161,z-.010,.012,.008,darkSteel);
+        zFace(x,y+.161,z-.015,.006,.004,grindSteel);
+        for(const s of [-1,1]){
+          const handle=[[x+s*.041,y+.032,z],[x+s*.033,y+.083,z],[x+s*.009,y+.149,z]];
+          bentRod(handle,.009,handleColor);
+        }
+        hook(x,y+.135,z);
       };
       const addDrill=(x,y)=>{
-        addHook(x,y+.10,.060);
-        // Compact cordless drill: motor housing, pistol grip, battery, chuck and bit.
-        part(o,x,y+.205,toolFront,.132,.076,.070,"#5c806c");
-        part(o,x-.052,y+.205,toolFront,.052,.070,.066,"#4b6d5b",0,0,"sphere");
-        part(o,x-.018,y+.125,toolFront,.044,.116,.046,"#52745f",0,-.16,"box");
-        part(o,x-.012,y+.058,toolFront,.082,.040,.052,"#242d32");
-        part(o,x+.072,y+.205,toolFront-.004,.018,.050,.018,"#303a40",0,Math.PI/2,"cylinder");
-        part(o,x+.120,y+.205,toolFront-.004,.0035,.090,.0035,"#c5ced0",0,Math.PI/2,"cylinder");
-        part(o,x+.015,y+.248,toolFront-.038,.030,.012,.008,"#d4b15f");
-        part(o,x-.010,y+.095,toolFront-.027,.020,.010,.008,"#252e33");
+        const z=toolFront-.025;
+        const caseGreen="#527469", panelGreen="#68877b", rubber="#30393a";
+        // A rounded housing, separately molded grip, slide-on battery, steel chuck.
+        part(o,x-.015,y+.156,z,.114,.067,.059,caseGreen);
+        part(o,x-.061,y+.156,z,.051,.063,.058,caseGreen,0,0,"sphere");
+        part(o,x-.010,y+.171,z-.029,.095,.025,.009,panelGreen);
+        part(o,x-.019,y+.097,z,.038,.092,.038,rubber,0,-.20,"box");
+        part(o,x+.002,y+.116,z-.006,.014,.013,.018,"#9d815e",0,0,"box");
+        part(o,x-.024,y+.047,z,.092,.037,.061,rubber);
+        part(o,x-.021,y+.064,z,.075,.015,.056,"#596469");
+        part(o,x+.017,y+.051,z-.023,.014,.014,.012,panelGreen);
+        for(let i=0;i<4;i++)part(o,x-.045+i*.011,y+.154,z-.032,.0035,.014,.004,rubber,0,-.20);
+        const axisX=(a,b,r,c)=>rodOnBoard([x+a,y+.156,z],[x+b,y+.156,z],r,c);
+        axisX(.040,.057,.0235,darkSteel);axisX(.057,.090,.018,rubber);
+        axisX(.092,.101,.011,toolSteel);axisX(.100,.151,.004,grindSteel);
+        for(const i of [.062,.068,.074,.080,.086])axisX(i,i+.002,.019,hookSteel);
+        fork(x-.024,y+.025,z,.031);
       };
-
-      // Clearly separated hand-tool silhouettes on the pegboard.
-      addScrewdriver(-.47,1.10,"#c4773c");
-      addScrewdriver(-.33,1.10,"#4e7ca8");
-      addScrewdriver(-.19,1.10,"#d08740");
-      addScrewdriver(-.05,1.10,"#5b8962");
+      addScrewdriver(-.47,1.10,"#b36b37");
+      addScrewdriver(-.33,1.10,"#41667e");
+      addScrewdriver(-.19,1.10,"#b67e40");
+      addScrewdriver(-.05,1.10,"#4b7060");
       addWrench(.13,1.10);
       addHammer(.29,1.08);
-      addPliers(.43,1.08,"#4f8a68");
-      addDrill(-.40,1.02);
+      addPliers(.43,1.08,"#456e5e");
+      // Same board and column: shift only the drill upwards, away from screwdrivers.
+      addDrill(-.40,1.408);
 
       // Level 5 and 6: three storage cases per row. Overall depth is limited by the 434 mm clear rack depth.
       const topCaseDepth=Math.min(.414,innerD-.020);
       const addTopCase=(x,baseY,label,color,overallH)=>{
         const bodyH=overallH-.024; // lid thickness is included in the specified outside height
-        const centerY=baseY+bodyH/2;
+        const centerY=baseY+.008+bodyH/2;
         addCase(x,centerY,0,.30,bodyH,topCaseDepth,color,"#8d999c");
         const front=-topCaseDepth/2-.004;
         part(o,x,centerY+.020,front,.16,.022,.006,"#edf1ef");
@@ -2161,26 +2463,30 @@ function renderObject(o){
       addFrame([.10,.40,.80,1.20,1.60,1.96]);
       ppeDecks.forEach(addDeck);
 
-      // Industrial hard hat with a clear domed shell, projecting visor, side pivots and chin strap.
-      const addHelmet=(x,z,baseY,color="#2878c7",yawOffset=0)=>{
-        const shellDark="#205d88",brimColor="#236eaf",strap="#26343d",hardware="#b3bec1";
-        part(o,x,baseY+.083,z,.232,.172,.232,color,0,0,"helmetShell",yawOffset);
-        part(o,x,baseY+.020,z,.242,.020,.242,brimColor,0,0,"helmetBrim",yawOffset);
-        // Reinforced crown ridge.
-        part(o,x,baseY+.164,z+.004,.026,.012,.125,shellDark,0,0,"box",yawOffset);
-        // Front reflective identification plate and visor lip.
-        part(o,x,baseY+.065,z-.145,.064,.024,.010,"#e4e9e6",0,0,"box",yawOffset);
-        part(o,x,baseY+.044,z-.158,.132,.010,.018,shellDark,0,0,"box",yawOffset);
-        // Visible inner band and tucked straps; no solid block under the shell,
-        // and no straps pass through the supporting shelf.
-        part(o,x,baseY+.030,z,.208,.010,.200,strap,0,0,"helmetBrim",yawOffset);
-        part(o,x-.108,baseY+.055,z,.020,.040,.035,hardware,0,0,"box",yawOffset);
-        part(o,x+.108,baseY+.055,z,.020,.040,.035,hardware,0,0,"box",yawOffset);
-        part(o,x-.077,baseY+.035,z-.015,.010,.040,.012,strap,0,.28,"box",yawOffset);
-        part(o,x+.077,baseY+.035,z-.015,.010,.040,.012,strap,0,-.28,"box",yawOffset);
-        part(o,x,baseY+.022,z-.076,.151,.008,.011,strap,0,0,"box",yawOffset);
-        part(o,x,baseY+.030,z+.115,.042,.028,.022,"#59666d",0,0,"cylinder",yawOffset);
+      // Both rows use the true deck face, not a text/measurement anchor.
+      const addHelmet=(x,z,baseY,color,yawOffset=0,tilt=0)=>{
+        const [wx,wy,wz]=localPos(o,x,baseY,z);
+        const hat=storageHelmetMeshes ||= makeStorageHelmetMeshes();
+        if(tilt&&hat.sideRestY===undefined){
+          const c=Math.cos(tilt),s=Math.sin(tilt);
+          let low=Infinity;
+          for(const mesh of [hat.shell,hat.rim,hat.band,hat.web])for(let i=1;i<mesh.positions.length;i+=3)
+            low=Math.min(low,c*mesh.positions[i]-s*mesh.positions[i+1]);
+          hat.sideRestY=low;
+        }
+        const model=modelMatrix(wx,wy-(tilt?hat.sideRestY:0),wz,1,1,1,(o.yaw||0)+yawOffset,tilt);
+        drawMesh(hat.shell,model,color,false);
+        drawMesh(hat.rim,model,"#266791",false);
+        drawMesh(hat.band,model,"#384347",false);
+        drawMesh(hat.web,model,"#8f9da2",false);
+        const piece=(dx,dy,dz,w,h,d,c)=>drawMesh(cube,mul(model,modelMatrix(dx,dy,dz,w,h,d)),c);
+        // Interior snap tabs and two-color rear adjuster, all above the shelf surface.
+        for(const x of [-.078,.078])for(const z of [-.042,.047])
+          piece(x,.053,z,.012,.021,.018,"#53676d");
+        piece(0,.037,.111,.044,.022,.017,"#303a40");
+        piece(0,.039,.121,.024,.012,.006,"#5c6d73");
       };
+
 
       const paperBase=.416;
       // Viewed from the working face (-Z in rack coordinates), +X is to the left.
@@ -2197,20 +2503,25 @@ function renderObject(o){
         part(o,x,baseY+h*.58,front,w*.72,.052,.012,label);
         part(o,x,baseY+h*.58,front-.008,w*.48,.010,.008,"#39444a");
       };
-      addPPEPackage(-.115,-.235,.82,.225,.22,.38,"#dfe5e4","#c7d0d1","#7099a7");
-      addPPEPackage(.115,-.235,.82,.225,.22,.38,"#d6c49c","#b8a77c","#718b70");
+      addPPEPackage(-.115,-.235,ppeDecks[1]+.016,.225,.22,.38,"#dfe5e4","#c7d0d1","#7099a7");
+      addPPEPackage(.115,-.235,ppeDecks[1]+.016,.225,.22,.38,"#d6c49c","#b8a77c","#718b70");
       // One generic folded-bag silhouette within the original display footprint.
-      part(o,0,.844,.245,.332,.035,.30,"#2c3538");
-      part(o,-.008,.865,.25,.316,.012,.278,"#1d2528");
-      part(o,.006,.875,.235,.304,.013,.252,"#344044");
-      part(o,.020,.884,.254,.245,.009,.194,"#283235",0,0,"box",.06);
-      part(o,.008,.887,.137,.187,.005,.012,"#506066");
+      part(o,0,ppeDecks[1]+.016+.0175,.245,.332,.035,.30,"#2c3538");
+      part(o,-.008,.8545,.25,.316,.012,.278,"#1d2528");
+      part(o,.006,.8645,.235,.304,.013,.252,"#344044");
+      part(o,.020,.8735,.254,.245,.009,.194,"#283235",0,0,"box",.06);
+      part(o,.008,.8765,.137,.187,.005,.012,"#506066");
 
       [-.125,.125].forEach((x,i)=>[-.16,.16].forEach((z,j)=>
-        addHelmet(x,z,1.20+.018,["#2878c7","#2e79c2","#3183ce","#236eaf"][i*2+j])));
+        addHelmet(x,z,ppeDecks[2]+.016,["#2878c7","#2e79c2","#3183ce","#236eaf"][i*2+j],[-.09,.12,.12,-.09][i*2+j])));
 
-      [-.125,.125].forEach((x,i)=>[-.30,0,.30].forEach((z,j)=>
-        addHelmet(x,z,1.60+.018,["#2878c7","#2e79c2","#3183ce","#236eaf","#2b78ba","#2e80c5"][i*3+j])));
+      [-.125,.125].forEach((x,i)=>[-.30,0,.30].forEach((z,j)=>{
+        // One reserve cap rests upside down on its crown to show the suspension.
+        const onBack=i===0&&j===0;
+        addHelmet(x,onBack?-.313:z,ppeDecks[3]+.016,
+          ["#2878c7","#2e79c2","#3183ce","#236eaf","#2b78ba","#2e80c5"][i*3+j],
+          onBack?0:[-.08,0,.08,.08,0,-.08][i*3+j],onBack?Math.PI*1.055:0);
+      }));
 
     }else{
       // Generic shelf fallback for user-added storage racks.
