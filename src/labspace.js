@@ -4631,14 +4631,23 @@ const stockDialog=document.getElementById('stockWindow');
 const stockTarget=document.createElement('button');
 stockTarget.id='stockTarget';stockTarget.type='button';stockTarget.hidden=true;
 canvas.parentElement.append(stockTarget);
-let stockBox=null,stockFrame=null;
+let stockBox=null,stockFrame=null,pendingStockPlace='';
+const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
+const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
+function sendStockPlace(){
+  if(!stockFrame)return;
+  if(publicStockEmbed)stockFrame.contentWindow.postMessage({type:'labspace:stock-open',place:pendingStockPlace},sharedStockOrigin);
+  else stockFrame.contentWindow.postMessage({openStock:pendingStockPlace},location.origin==='null'?'*':location.origin);
+}
 function openStock(id=''){
+  pendingStockPlace=id;
   if(!stockFrame){
     stockFrame=document.createElement('iframe');
     stockFrame.title='物资管理';
-    stockFrame.src='./inventory.html?place='+encodeURIComponent(id);
+    stockFrame.src=publicStockEmbed?sharedStockOrigin+'/?embed=1&place='+encodeURIComponent(id):'./inventory.html?place='+encodeURIComponent(id);
+    stockFrame.addEventListener('load',()=>{if(publicStockEmbed)sendStockPlace();});
     stockDialog.append(stockFrame);
-  }else stockFrame.contentWindow.postMessage({openStock:id},location.origin==='null'?'*':location.origin);
+  }else sendStockPlace();
   if(!stockDialog.open)stockDialog.showModal();
 }
 document.getElementById('stockOpen').onclick=()=>openStock();
@@ -4674,11 +4683,15 @@ function locateStock(id){
   canvas.scrollIntoView({block:'nearest'});
 }
 window.addEventListener('message',e=>{
-  if(!stockFrame||e.source!==stockFrame.contentWindow||e.origin!==location.origin)return;
-  if(e.data?.closeStock||e.data?.locate){
-    stockDialog.close();
-    if(e.data.locate)locateStock(e.data.locate);
-  }
+  if(!stockFrame||e.source!==stockFrame.contentWindow)return;
+  if(publicStockEmbed){
+    if(e.origin!==sharedStockOrigin)return;
+    if(e.data?.type==='labspace:stock-ready'){sendStockPlace();return;}
+    if(e.data?.type!=='labspace:stock-close')return;
+  }else if(e.origin!==location.origin||!e.data?.closeStock&&!e.data?.locate)return;
+  const id=e.data?.locate;
+  stockDialog.close();
+  if(typeof id==='string'&&(stockMap.slots.some(x=>x.id===id)||stockMap.layers.some(x=>x.id===id)))locateStock(id);
 });
 const originalDimensions=drawDimensionOverlay;
 drawDimensionOverlay=function(){

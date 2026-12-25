@@ -35,3 +35,4 @@
 !src/stock-labels.js
 !assets/QR-LICENSE.txt
 !scripts/test-labels.mjs
+!scripts/test-online-embed.mjs

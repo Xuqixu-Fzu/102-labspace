@@ -1,0 +1,83 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {join,resolve,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const platform='https://xuqixu-fzu.github.io/102-labspace/',site='https://lab102-inventory.twiggycat8.chatgpt.site',qa=process.argv.includes('--qa'),candidate=process.argv.includes('--candidate');
+let qaKey='';
+if(qa){
+ console.log('Ready for temporary isolated QA key (hidden).');
+ qaKey=await new Promise(resolveKey=>{
+  process.stdin.setEncoding('utf8');process.stdin.setRawMode?.(true);let s='';
+  const read=c=>{s+=c;if(!/[\r\n]/.test(s))return;process.stdin.off('data',read);process.stdin.pause();process.stdin.setRawMode?.(false);resolveKey(s.trim());};
+  process.stdin.on('data',read);process.stdin.resume();
+ });
+ assert(/^[a-f0-9]{64}$/.test(qaKey),'invalid QA key');
+}
+const br=await chromium.launch({channel:'msedge',headless:true,args:['--test-third-party-cookie-phaseout']});
+const loc='R01-L04-B03',wait=15000;
+async function newView(width){
+ const ctx=await br.newContext({viewport:{width,height:900},acceptDownloads:true});
+ if(qa)await ctx.addInitScript(({key,origin})=>{
+  if(location.origin!==origin)return;const native=window.fetch.bind(window);
+  window.fetch=(resource,init={})=>{const u=new URL(typeof resource==='string'?resource:resource.url,location.href);if(u.origin!==origin||!u.pathname.startsWith('/api/'))return native(resource,init);const h=new Headers(init.headers||{});h.set('X-Embed-QA',key);return native(resource,{...init,headers:h});};
+ },{key:qaKey,origin:site});
+ if(candidate)await ctx.route(platform+'**',async route=>{
+  const u=new URL(route.request().url()),name=u.pathname.slice('/102-labspace/'.length)||'index.html';
+  if(!/^(index\.html|inventory\.html|(?:src|assets)\/[\w.-]+\.(?:js|css))$/.test(name))return route.fulfill({status:404,body:'not found'});
+  const type=({html:'text/html',js:'text/javascript',css:'text/css'})[name.split('.').at(-1)]+'; charset=utf-8';
+  await route.fulfill({path:join(root,name),contentType:type});
+ });
+ const p=await ctx.newPage(),errs=[];p.on('pageerror',e=>errs.push(e.message));
+ await p.goto(platform+'?embedTest=1',{waitUntil:'domcontentloaded',timeout:60000});
+ await p.locator('#uiBoot').waitFor({state:'hidden',timeout:60000});
+ await p.locator('#stockOpen').click();const dialog=p.locator('#stockWindow'),frame=p.frameLocator('#stockWindow iframe');
+ await frame.locator('#back3d').waitFor({timeout:30000});assert(await dialog.evaluate(d=>d.open));assert.equal(ctx.pages().length,1);
+ const f=p.frames().find(x=>x.url().startsWith(site));
+ await f.waitForFunction(()=>document.querySelector('#connection').textContent.includes('已同步'),{},{timeout:30000});
+ console.log('PASS embedded cloud inventory width',width);
+ return {ctx,p,dialog,frame,f,errs};
+}
+async function state(v){return v.f.evaluate(async()=>await(await fetch('/api/state')).json())}
+async function version(v,num){await v.f.waitForFunction(n=>document.querySelector('#version').textContent==='云端版本 '+n,num,{timeout:30000})}
+async function openPlace(v,id){await v.p.evaluate(id=>labStock.open(id),id);await v.frame.locator('#placeFocusText').waitFor();await v.f.waitForFunction(x=>document.querySelector('#placeFocusText').textContent.includes(x),id,{timeout:wait});}
+async function create(v,code){
+ await v.frame.locator('#create').click();const f=v.frame.locator('#edit');
+ assert.equal(await f.locator('[name=place]').inputValue(),loc);
+ for(const [k,val] of Object.entries({code,name:'合成测试物资',category:'测试',spec:'M12',ready:'10'}))await f.locator('[name='+k+']').fill(val);
+ await f.locator('[type=submit]').click();await v.frame.locator('#modal').waitFor({state:'hidden',timeout:wait});
+}
+async function edit(v,code,num){
+ await v.frame.locator('[data-action=edit][data-code="'+code+'"]').click();await v.frame.locator('#edit [name=ready]').fill(String(num));await v.frame.locator('#edit [type=submit]').click();await v.frame.locator('#modal').waitFor({state:'hidden',timeout:wait});
+}
+try{
+ const A=await newView(1440),B=await newView(390);
+ const first=await state(A),other=await state(B);assert.equal(first.version,other.version);assert.deepEqual(first.items,other.items);
+ if(qa){
+  assert(first.items.length>=1&&first.items.every(i=>i.code.startsWith('QA-'))&&first.version>=7,'QA isolation not verified; no write performed');
+  const base=first.version,c='QA-EMBED-'+Date.now().toString(36).toUpperCase();
+  await openPlace(A,loc);await openPlace(B,loc);
+  await create(A,c);await version(B,base+1);await B.frame.locator('[data-action=edit][data-code="'+c+'"]').waitFor();await edit(B,c,9);await version(A,base+2);
+  async function race(v,n){return v.f.evaluate(async({code,version,n})=>{
+    const x=await(await fetch('/api/state')).json(),s=await(await fetch('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json();
+    const i=x.items.find(i=>i.code===code);i.positions[0].ready=n;
+    const w=await fetch('/api/change',{method:'POST',headers:{'Content-Type':'application/json','X-Edit-Session':s.session,'X-Edit-CSRF':s.csrf},body:JSON.stringify({action:'edit',code,item:i,version,request:crypto.randomUUID().replaceAll('-','')})});return w.status;
+   },{code:c,version:base+2,n})}
+  assert.deepEqual((await Promise.all([race(A,7),race(B,8)])).sort(),[200,409]);await version(A,base+3);
+  await A.frame.locator('[data-action=archive][data-code="'+c+'"]').click();await A.frame.locator('[data-action=confirmarchive]').click();await A.frame.locator('#modal').waitFor({state:'hidden'});await version(B,base+4);
+  await B.frame.locator('[data-tab=archived]').click();await B.frame.locator('[data-action=restore][data-code="'+c+'"]').click();await B.frame.locator('[data-action=confirmrestore]').click();await B.frame.locator('#modal').waitFor({state:'hidden'});await version(A,base+5);
+  const qr=await A.f.evaluate(c=>StockLabels.link(c,'shared'),c);assert.equal(qr,site+'/?item='+c);
+  await A.frame.locator('[data-action=label][data-code="'+c+'"]').click();await A.frame.locator('#copies').fill('19');await A.frame.locator('#copies').dispatchEvent('change');assert.equal(await A.frame.locator('#preview .stock-label-page').count(),2);
+  const dp=A.p.waitForEvent('download',{timeout:60000});await A.frame.locator('[data-action=download]').click();const d=await dp;await d.saveAs(join(tmpdir(),'lab102-embed-qa.pdf'));
+  await A.f.evaluate(()=>window.print=()=>{window.__printCalled=true;});await A.frame.locator('[data-action=print]').click();await A.f.waitForFunction(()=>window.__printCalled===true);assert.equal(await A.frame.locator('#stockLabelPrint .stock-label-page').count(),2);await A.f.evaluate(()=>window.dispatchEvent(new Event('afterprint')));
+  await A.frame.locator('#modal [data-action=close]').click();await A.frame.locator('[data-action=locate][data-code="'+loc+'"]').first().click();await A.dialog.waitFor({state:'hidden'});assert((await A.p.locator('#stockTarget').textContent()).includes(loc));
+  console.log('PASS isolated two-browser create/edit/auto-refresh, concurrent conflict, archive/restore, stable QR, iframe PDF download and print, exact box localization');
+ }else{
+  assert(first.items.every(i=>!('owner'in i||'alias'in i))&&!('orders'in first||'users'in first));assert(first.initialized);
+  await openPlace(A,loc);await A.frame.locator('#back3d').click();await A.dialog.waitFor({state:'hidden'});await A.p.evaluate(()=>labStock.open(''));await A.frame.locator('#connection').waitFor();assert(await A.dialog.evaluate(d=>d.open));assert.equal(A.ctx.pages().length,1);
+  console.log('PASS actual live shared data, no real write, original popup open/close/reopen and box filtering');
+ }
+ assert.deepEqual(A.errs,[]);assert.deepEqual(B.errs,[]);
+ await A.ctx.close();await B.ctx.close();
+}finally{await br.close()}

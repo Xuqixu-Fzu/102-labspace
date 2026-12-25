@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 const root = new URL('../', import.meta.url);
 const read = p => readFile(new URL(p, root), 'utf8');
-const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
+const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','scripts/test-online-embed.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
 for (const p of entries) await access(new URL(p, root));
@@ -96,7 +96,12 @@ if(!core.includes('let viewMode = "door";') ||
  throw new Error('Original front view and automatic CAD startup must be preserved.');
 const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-9]{16}|课题组|门禁|总装配体--商家版|最新转悬台架)/i;
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
- if (blocked.test(await read(p))) throw new Error('Unscreened reference in public file: '+p);
+ let source=await read(p);
+ if(p==='src/labspace.js'){
+   const allowed=["const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';","const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';"];
+   for(const part of allowed){if(source.split(part).length!==2)throw Error('Online stock origin changed');source=source.replace(part,'');}
+ }
+ if (blocked.test(source)) throw new Error('Unscreened reference in public file: '+p);
 }
 const inventory=await read('inventory.html');
 const inventoryRuntime=['src/stock.css','src/layout-data.js','src/boxes.js','src/stock-domain.js','src/stock-store.js','src/qr-code.js','src/stock-labels.js','src/stock.js'];
