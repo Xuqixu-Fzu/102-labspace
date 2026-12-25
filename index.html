@@ -307,8 +307,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline-color:#176
 #stockWindow{width:min(1450px,97vw);height:94dvh;max-width:none;max-height:none;margin:auto;border:none;padding:0;border-radius:14px;background:white}
 #stockWindow::backdrop{background:#10253499}
 #stockWindow iframe{width:100%;height:100%;border:0;display:block}
-#stockTarget{position:absolute;left:10px;bottom:62px;background:#064b50;color:white;z-index:26;border:1px solid #67efdd;padding:9px 12px;border-radius:7px;cursor:pointer}
-#stockTarget[hidden]{display:none}
+#stockActions{position:absolute;left:10px;top:10px;z-index:26;display:flex;align-items:stretch;gap:1px;background:#064b50;color:white;border:1px solid #67efdd;border-radius:8px;box-shadow:0 3px 12px #132b3250;max-width:calc(100% - 20px);overflow:hidden}
+#stockActions[hidden],#stockTarget[hidden]{display:none}
+#stockTarget,#stockCancel{background:transparent;color:white;border:0;padding:8px 10px;min-height:44px;cursor:pointer;font-size:12px;white-space:nowrap}
+#stockTarget{font-weight:700;overflow:hidden;text-overflow:ellipsis}
+#stockTarget .stock-code-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#stockCancel{border-left:1px solid #84b7b7;min-width:44px}
+#stockTarget:hover,#stockCancel:hover{background:#237171}
+#stockTarget:focus-visible,#stockCancel:focus-visible{outline:2px solid #ffe2a0;outline-offset:-3px}
+@media(max-width:480px){#stockTarget,#stockCancel{font-size:11px;padding:7px 8px}}
 @media(max-width:1100px){#stockOpen{font-size:13px;padding:8px 10px}.topbar .brand{min-width:0}}
 @media(max-width:640px){#stockWindow{width:100vw;height:100dvh;border-radius:0}}
 </style></head>
@@ -508,7 +515,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline-color:#176
 <script defer src="./assets/cad-payloads.js?v=17327b81db61"></script>
 <script defer src="./src/layout-data.js?v=a436b181ca84"></script>
 <script defer src="./src/boxes.js?v=75bc2a28a085"></script>
-<script defer src="./src/labspace.js?v=fef820d33f7c"></script>
+<script defer src="./src/labspace.js?v=53d3e34b1c4c"></script>
 <script defer src="./assets/labspace-pbr-r160.js?v=7c973d64dfa6"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */

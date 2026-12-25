@@ -35,11 +35,17 @@ try{
     const pt=await p.evaluate(id=>labStock.center(id),id);
     const rect=await p.locator('#scene').boundingBox();
     await p.mouse.click(rect.x+pt.x,rect.y+pt.y);
+    await p.locator('#stockTarget').waitFor({state:'visible'});
+    assert.equal(await p.locator('#stockTarget').getAttribute('data-place'),id,'first box click must select exact physical box');
+    assert.equal(await p.locator('#stockWindow').evaluate(d=>d.open),false,'first box click must not open dialog');
+    assert(await p.locator('#stockActions').evaluate(el=>{const a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;}));
+    await p.locator('#stockTarget').click();
     try{await f.locator('.location .chosen[data-id="'+id+'"]').waitFor({state:'visible',timeout:3000});}
     catch(e){console.log('FAILED',id,pt,await p.locator('#stockTarget').textContent());throw e;}
     await click('back');await overview();
   }
-  console.log('PASS pick',width,tests.length);
+  await p.evaluate(()=>labStock.locate('R01-L04-B03'));await p.locator('#stockCancel').click();await overview();
+  console.log('PASS pick, opt-in dialog, cancel and anchored button bounds',width,tests.length);
   await p.evaluate(()=>labStock.open('R01-L04-B03'));
   await click('box');await fill('box','BOX-01');await fill('name','测试箱');
   assert.equal(await f.locator('[name=slot]').inputValue(),'R01-L04-B03');

@@ -63,11 +63,14 @@ async function checkExit(v){
  await v.p.evaluate(()=>{labStock.locate('P01-L01');labStock.open('P01-L01');});
  if(v.p.viewportSize().width>640){await v.p.mouse.click(1,1);await checkOverview(v);}else{await v.frame.locator('#back3d').click();await checkOverview(v);}
 }
-async function create(v,code){
+async function create(v){
+ const before=await state(v);
  await v.frame.locator('#create').click();const f=v.frame.locator('#edit');
- assert.equal(await f.locator('[name=place]').inputValue(),loc);
- for(const [k,val] of Object.entries({code,name:'合成测试物资',category:'测试',spec:'M12',ready:'10'}))await f.locator('[name='+k+']').fill(val);
+ assert.equal(await f.locator('[name=place]').inputValue(),loc);assert(await f.locator('[name=code]').evaluate(x=>x.readOnly));
+ for(const [k,val] of Object.entries({name:'合成测试物资',spec:'M12',ready:'10'}))await f.locator('[name='+k+']').fill(val);
+ await f.locator('[name=category]').selectOption('__new_category__');await f.locator('[name=customCategory]').fill('测试');
  await f.locator('[type=submit]').click();await v.frame.locator('#modal').waitFor({state:'hidden',timeout:wait});
+ const after=await state(v),made=after.items.filter(i=>!before.items.some(j=>j.code===i.code));assert.equal(made.length,1);assert.match(made[0].code,/^WZ-\d{4,}$/);return made[0].code;
 }
 async function edit(v,code,num){
  await v.frame.locator('[data-action=edit][data-code="'+code+'"]').click();await v.frame.locator('#edit [name=ready]').fill(String(num));await v.frame.locator('#edit [type=submit]').click();await v.frame.locator('#modal').waitFor({state:'hidden',timeout:wait});
@@ -76,10 +79,10 @@ try{
  const A=await newView(1440),B=await newView(390);
  const first=await state(A),other=await state(B);assert.equal(first.version,other.version);assert.deepEqual(first.items,other.items);
  if(qa){
-  assert(first.items.length>=1&&first.items.every(i=>i.code.startsWith('QA-'))&&first.version>=7,'QA isolation not verified; no write performed');
-  const base=first.version,c='QA-EMBED-'+Date.now().toString(36).toUpperCase();
+  assert(first.items.some(i=>i.code.startsWith('QA-'))&&first.items.every(i=>i.code.startsWith('QA-')||(/^WZ-\d{4,}$/.test(i.code)&&i.name==='合成测试物资'&&i.category==='测试'))&&first.version>=7,'QA isolation not verified; no write performed');
+  const base=first.version;
   await openPlace(A,loc);await openPlace(B,loc);
-  await create(A,c);await version(B,base+1);await B.frame.locator('[data-action=edit][data-code="'+c+'"]').waitFor();await edit(B,c,9);await version(A,base+2);
+  const c=await create(A);await version(B,base+1);await B.frame.locator('[data-action=edit][data-code="'+c+'"]').waitFor();await edit(B,c,9);await version(A,base+2);
   async function race(v,n){return v.f.evaluate(async({code,version,n})=>{
     const x=await(await fetch('/api/state')).json(),s=await(await fetch('/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json();
     const i=x.items.find(i=>i.code===code);i.positions[0].ready=n;

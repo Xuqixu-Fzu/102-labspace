@@ -4315,7 +4315,7 @@ function finishPointerInteraction(e){
     if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
     else {
       const box=boxHit(dragState.obj,getRay(e.clientX,e.clientY));
-      if(box){dragState=null;locateStock(box.id);openStock(box.id);return;}
+      if(box){dragState=null;locateStock(box.id);return;}
       selectObject(dragState.obj.id);
     }
   }
@@ -4628,9 +4628,28 @@ function markInventoryLayer(){
 
 const stockMap=window.inventoryMap;
 const stockDialog=document.getElementById('stockWindow');
+const stockActions=document.createElement('div');stockActions.id='stockActions';stockActions.hidden=true;
 const stockTarget=document.createElement('button');
 stockTarget.id='stockTarget';stockTarget.type='button';stockTarget.hidden=true;
-canvas.parentElement.append(stockTarget);
+const stockCancel=document.createElement('button');stockCancel.id='stockCancel';stockCancel.type='button';stockCancel.textContent='取消';
+stockCancel.setAttribute('aria-label','取消库位聚焦并恢复全景');
+stockActions.append(stockTarget,stockCancel);canvas.parentElement.append(stockActions);
+function showStockActions(show){stockTarget.hidden=!show;stockActions.hidden=!show;}
+function placeStockActions(bounds=null){
+  if(stockActions.hidden)return;
+  const pad=10,stage=canvas.parentElement,w=stockActions.offsetWidth,h=stockActions.offsetHeight;
+  const maxX=Math.max(pad,stage.clientWidth-w-pad),maxY=Math.max(pad,stage.clientHeight-h-pad);
+  let x=pad,y=maxY-52;
+  if(bounds){
+    const right=canvas.offsetLeft+bounds.right,left=canvas.offsetLeft+bounds.left;
+    const top=canvas.offsetTop+bounds.top,bottom=canvas.offsetTop+bounds.bottom;
+    x=right+12<=maxX?right+12:left-w-12>=pad?left-w-12:(left+right-w)/2;
+    y=(top+bottom-h)/2;
+    if(right+12>maxX&&left-w-12<pad)y=top-h-12>=pad?top-h-12:bottom+12;
+  }
+  stockActions.style.left=Math.round(Math.max(pad,Math.min(maxX,x)))+'px';
+  stockActions.style.top=Math.round(Math.max(pad,Math.min(maxY,y)))+'px';
+}
 let stockBox=null,stockFrame=null,pendingStockPlace='',stockCloseLocation='';
 const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
 const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
@@ -4651,11 +4670,12 @@ function openStock(id=''){
   if(!stockDialog.open)stockDialog.showModal();
 }
 document.getElementById('stockOpen').onclick=()=>openStock();
-stockTarget.onclick=()=>openStock(stockBox?.id||stockTarget.dataset.place);
+stockTarget.onclick=()=>openStock(stockTarget.dataset.place);
+stockCancel.onclick=()=>stockOverview();
 stockDialog.addEventListener('click',e=>{if(e.target===stockDialog)stockDialog.close();});
 function stockOverview(){
   if(walkMode)exitWalkthrough();
-  inventoryTarget=null;stockBox=null;stockTarget.hidden=true;stockTarget.dataset.place='';
+  inventoryTarget=null;stockBox=null;showStockActions(false);stockTarget.dataset.place='';
   pendingStockPlace='';uiMeasuredObjectId=null;
   clearZoneFocus(false,false);
   selectObject(null);
@@ -4689,8 +4709,10 @@ function locateStock(id){
   if(!window.focusInventoryLayer(layer.object,layer.num)){showToast('架体已隐藏或缺失，请先核对布局');return;}
   stockBox=box||null;
   stockTarget.dataset.place=id;
-  stockTarget.textContent=id+' · '+(box?.name||layer.name)+'　查看台账 →';
-  stockTarget.hidden=false;
+  const codeLabel=document.createElement('span');codeLabel.className='stock-code-label';codeLabel.textContent=id;
+  stockTarget.replaceChildren(codeLabel,document.createTextNode('查看台账'));
+  stockTarget.setAttribute('aria-label',id+' 查看台账');stockTarget.title=id+' · '+(box?.name||layer.name);
+  showStockActions(true);placeStockActions();
   if(box?.id==='P02-L04-B01'){camera.pitch=.28;camera.yaw=Math.PI;}
   if(document.querySelector('.app.ui-detail-open'))document.getElementById('uiHideDetails').click();
   canvas.scrollIntoView({block:'nearest'});
@@ -4710,16 +4732,17 @@ window.addEventListener('message',e=>{
 const originalDimensions=drawDimensionOverlay;
 drawDimensionOverlay=function(){
   originalDimensions();
-  if(!inventoryTarget||inventoryTarget.id!==selectedId||labLayoutEditing()){
-    stockTarget.hidden=true;return;
-  }
-  if(!stockBox){markInventoryLayer();return;}
   const o=objects.find(o=>o.id===selectedId);
-  if(!o||o.id!==stockBox.object)return;
+  if(!inventoryTarget||inventoryTarget.id!==selectedId||!o||activeZoneFocus!==o.zoneId||labLayoutEditing()||walkMode){
+    inventoryTarget=null;stockBox=null;showStockActions(false);return;
+  }
+  if(!stockBox){markInventoryLayer();showStockActions(true);placeStockActions();return;}
+  if(o.id!==stockBox.object){showStockActions(false);return;}
   const b=boxGeometry(o,stockBox);
   const pt=(dx,dy)=>projectOverlayPoint(localPos(o,b.x+dx*b.w/2,b.y+dy*b.h,b.z-b.d/2-.005));
   const corners=[pt(-1,0),pt(1,0),pt(1,1),pt(-1,1)];
-  if(corners.some(p=>!p))return;
+  if(corners.some(p=>!p)){showStockActions(false);return;}
+  showStockActions(true);placeStockActions({left:Math.min(...corners.map(p=>p.x)),right:Math.max(...corners.map(p=>p.x)),top:Math.min(...corners.map(p=>p.y)),bottom:Math.max(...corners.map(p=>p.y))});
   const c=measureCtx;c.save();c.setTransform(overlayDpr,0,0,overlayDpr,0,0);
   c.beginPath();corners.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.closePath();
   c.fillStyle='#05edc538';c.fill();c.strokeStyle='#083e3c';c.lineWidth=6;c.stroke();c.strokeStyle='#66ffdb';c.lineWidth=3;c.stroke();
@@ -4743,7 +4766,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const entry of [layer,...stockMap.slots.filter(s=>s.layer===layer.id)]){
         const el=document.createElement('button');el.type='button';el.className='btn';el.style='font-size:11px;padding:4px 6px;min-height:24px';
         el.textContent=entry===layer?'层台账':entry.id.slice(-3);el.title=entry.name;
-        el.onclick=()=>{if(entry!==layer)locateStock(entry.id);openStock(entry.id);};line.append(el);
+        el.onclick=()=>{if(entry===layer)openStock(entry.id);else locateStock(entry.id);};line.append(el);
       }
       row.lastElementChild.append(line);
     }
