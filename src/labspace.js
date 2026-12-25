@@ -4633,7 +4633,7 @@ const stockActions=document.createElement('div');stockActions.id='stockActions';
 const stockTarget=document.createElement('button');
 stockTarget.id='stockTarget';stockTarget.type='button';stockTarget.hidden=true;
 const stockCancel=document.createElement('button');stockCancel.id='stockCancel';stockCancel.type='button';stockCancel.textContent='取消';
-stockCancel.setAttribute('aria-label','取消库位聚焦并恢复全景');
+stockCancel.setAttribute('aria-label','取消库位选择，保持当前视角');
 stockActions.append(stockTarget,stockCancel);canvas.parentElement.append(stockActions);
 function showStockActions(show){stockTarget.hidden=!show;stockActions.hidden=!show;}
 function placeStockActions(bounds=null){
@@ -4695,16 +4695,13 @@ function openStock(id=''){
 }
 document.getElementById('stockOpen').onclick=()=>openStock();
 stockTarget.onclick=()=>openStock(stockTarget.dataset.place);
-stockCancel.onclick=()=>stockOverview();
+stockCancel.onclick=()=>cancelStockSelection();
 stockDialog.addEventListener('click',e=>{if(e.target===stockDialog)stockDialog.close();});
-function stockOverview(){
-  if(walkMode)exitWalkthrough();
+function cancelStockSelection(){
+  // Clear only the selected storage location. The user's current camera and zone are independent.
   inventoryTarget=null;stockBox=null;showStockActions(false);stockTarget.dataset.place='';
   pendingStockPlace='';uiMeasuredObjectId=null;
-  clearZoneFocus(false,false);
   selectObject(null);
-  document.querySelector('[data-view="door"]').click();
-  if(document.querySelector('.app.ui-detail-open'))document.getElementById('uiHideDetails').click();
 }
 stockDialog.addEventListener('close',()=>{
   const id=stockCloseLocation,saved=stockReturnState;stockCloseLocation='';stockReturnState=null;

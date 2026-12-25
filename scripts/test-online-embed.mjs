@@ -74,7 +74,11 @@ async function checkExit(v){
  await v.p.evaluate(()=>labStock.locate('P01-L01'));saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,'P01-L01');
  if(v.p.viewportSize().width>640)await v.p.mouse.click(1,1);else await v.frame.locator('#back3d').click();
  await retained(v,saved);
- await v.p.locator('#stockCancel').click();await checkOverview(v);
+ const beforeCancel=await v.p.evaluate(()=>labStock.viewState());
+ await v.p.locator('#stockCancel').click();await v.p.locator('#stockActions').waitFor({state:'hidden'});
+ const afterCancel=await v.p.evaluate(()=>labStock.viewState());
+ assert.deepEqual(afterCancel.camera,beforeCancel.camera);assert.equal(afterCancel.viewMode,beforeCancel.viewMode);assert.equal(afterCancel.zone,beforeCancel.zone);
+ assert.equal(afterCancel.inventoryTarget,null);assert.equal(afterCancel.boxId,'');assert.equal(afterCancel.place,'');assert.equal(afterCancel.selectedId,null);assert.equal(await v.dialog.evaluate(d=>d.open),false);
 }
 async function create(v){
  const before=await state(v);
