@@ -64,6 +64,14 @@ try {
       // Slightly satin injection-moulded ABS/HDPE, not metallic and not toy-like gloss.
       roughness=0.40;metalness=0.0;envIntensity=0.48;
     }
+    // Local colors used by the newly machined and molded rack details only.
+    else if(["#b8c3c7","#d7e0e1","#5d686c","#c0a568"].includes(key)){
+      roughness=key==="#d7e0e1"?.29:.42;metalness=.76;envIntensity=.54;
+    }
+    else if(key==="#273036"){roughness=.92;metalness=.0;envIntensity=.11;}
+    else if(["#126db2","#16478c","#eac315","#1869a9","#2878b9","#858c8d","#798183","#92999a","#798487"].includes(key)){
+      roughness=.47;metalness=0;envIntensity=.32;
+    }
     else if(["#353e43","#20272c","#e2e7e4","#9daeb6"].includes(key)) {roughness=0.78;metalness=0.02;envIntensity=0.20;}
     else if (["#9ba3a3","#c4c8c3","#737d7e"].includes(key)) {roughness=0.96;metalness=0.01;envIntensity=0.10;}
     else if (lightness>0.70 && saturation<0.22) {roughness=0.88;metalness=0.025;envIntensity=0.12;}

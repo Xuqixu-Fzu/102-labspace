@@ -21,9 +21,9 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 // Release baseline after the approved storage-rack update; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'34ca30082f1aff24de36e5c9e280752423734d02b734e124f0d5cee8c4783c5a',
+ 'src/pbr-renderer.js':'e97a5fce65a407ab6f0fcbca17c8f907ddb852c4f4d83f32d7f3c18c233ab383',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'9b32ac6fa44b9cf8f75c78ae208e0a0f81f6709a3ff1d0026238326ad4937bdc',
+ 'assets/labspace-pbr-r160.js':'7c973d64dfa68fcc927b2cf734ada7dc1450c213eeb915f46b5f38587a44d53b',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -71,17 +71,18 @@ const core=await read('src/labspace.js');
 // Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.
 const regions=[
  ["// ---------- Embedded SolidWorks","// Storage display only:","0ef44462c74576d0b3d30af1bdacda1a52c84c39d4a84e2bfdfd727beac07d5f",false],
- ["// New pump-side storage geometry.","function renderObject(o){","d3ba2e247fde63d582c1b5537aa8e10e4e68d7e7ab1ed353a88261e0074f7771",false],
- ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","e77b1345690187ae4c61cddb59dba6ae938819d0576a84c1c48ccc350651fd2d",false],
- ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","8d1c9466fc4258d73f5fad3637aa8edd3223c98f0cb0d16314f662b4fccf5455",false],
+ ["// New pump-side storage geometry.","function renderObject(o){","c8527fd60e4487cd148e087937b8178815293e0e6c4b6754b06277275e48342f",false],
+ ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","25f018a1d129cb4b90fde203a91269b9b1c68bb90f44f629314847b23f7a2d06",false],
+ ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","dc63625d51c42e79044dc45ed9cbb943c819a17b9caa320cb9eef2ee81aaeeed",false],
  ["    }else if(o.id===\"tool-rack-2\"){","      const binDepth=","fd8959289be4613d2814c86a0ced5c596216818d3fad7a134fabe91ab32ff9e2",false],
- ["      const binDepth=","    }else{\n      // Generic shelf fallback","980195728f0863a39ce9bdc14985009f3e620babea35ffd8f1f3a98b929443b8",false],
+ ["      const binDepth=","    }else{\n      // Generic shelf fallback","fe3c9de74a12139a46ffef7ff8c1aa06dd8924007d8bd950975d4f8736231b56",false],
  ["    }else{\n      // Generic shelf fallback","function drawRackScreenAnnotations(","690a00a0c2d56e978cf73a7a006256e0f296cd28387438b87a0485d6fc6f88e8",false],
  ["function drawRackScreenAnnotations(","function drawDimensionOverlay(){","eb9849ed0da498642e96e02107c9fc079c015af4034f6062a9c077e69ea7af4c",false],
  ["function rayObject(","function updateSelectionUI()","2ab59aa765b53301297b2b7e58f5de2028592f97cb2c5cf493945f273e851924",false],
  ["function focusObject(o)","function renderZoneFocusUI()","aa89d349f55840c3e7babf1b5c8a413d9dd4032149daa60375b1f6084777a3a2",false],
  ["document.querySelectorAll(\"[data-view]\").forEach(b=>b.addEventListener","document.querySelectorAll(\"[data-zone-focus]\").forEach","0123cc9954efe77b19da46b84d3d0bbc00681445c05cf0f12a4ea9c533e2bf48",false],
- ["function resize(){","function rayObject(","04d0c4ce74b39dbf72549e5206d0d30650e81282753d160bfd4185c3153ab39f",true]
+ ["function resize(){","function rayObject(","04d0c4ce74b39dbf72549e5206d0d30650e81282753d160bfd4185c3153ab39f",true],
+ ["function makeStorageHelmetMeshes(){","// New pump-side storage geometry.","b1fd4c56489785d4d9f73ce3d5e6a03be05707ca80c4f33ec9475894c810e416",false]
 ];
 for(const [start,end,sha,overlay] of regions) {
  const a=core.indexOf(start),b=core.indexOf(end,a+start.length);

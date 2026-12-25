@@ -1888,7 +1888,7 @@ function makeStorageHelmetMeshes(){
     const x=(.099-(inner?.0024:0))*swell*c;
     const z=(.116-(inner?.0027:0))*swell*s+.004+.010*Math.sin(u*Math.PI/2);
     const rise=Math.sin(u*Math.PI/2);
-    const crownRib=.0055*Math.exp(-(x*x)/.00020-Math.pow((z-.014)/.076,4))*Math.min(1,rise/.45);
+    const crownRib=.0030*Math.exp(-(x*x)/.00032-Math.pow((z-.014)/.092,4))*rise*(1-.35*rise);
     const y=.154*rise+lower(a)*(1-rise)+crownRib-(inner?.0025*rise+.001*(1-rise):0);
     return [x,y,z];
   };
@@ -1904,7 +1904,7 @@ function makeStorageHelmetMeshes(){
     return {p,n,k};
   };
   const cap=(inner)=>{
-    const p=[0,.1595-(inner?.0025:0),.014],n=[0,inner?-1:1,0],k=[];
+    const p=[0,wall(inner,1,0)[1],.014],n=[0,inner?-1:1,0],k=[];
     for(let j=0;j<N;j++){
       p.push(...wall(inner,1,D*j/N));n.push(0,inner?-1:1,0);
       if(inner)k.push(0,1+j,1+(j+1)%N);else k.push(0,1+(j+1)%N,1+j);
@@ -1959,6 +1959,210 @@ function shelfTint(hex,factor){
   return "#"+shade((value>>16)&255)+shade((value>>8)&255)+shade(value&255);
 }
 let hoseRackGeometry=null,hoseFittingHex=null,storageRollMesh=null;
+// Reusable molded and machined detail meshes. Meshes are cached by shape, not rebuilt each frame.
+const rackDetailMeshes=new Map();
+function rackDetailMesh(key,builder){
+  if(!rackDetailMeshes.has(key))rackDetailMeshes.set(key,builder());
+  return rackDetailMeshes.get(key);
+}
+function rackMeshBuilder(){
+  const p=[],n=[],idx=[];
+  const face=(verts,normal)=>{
+    const b=p.length/3;
+    if(!normal){
+      const u=verts[1].map((v,i)=>v-verts[0][i]),v=verts[2].map((v,i)=>v-verts[0][i]);
+      normal=normalize(cross(u,v));
+    }
+    for(const a of verts){p.push(...a);n.push(...normal);}
+    for(let j=1;j+1<verts.length;j++)idx.push(b,b+j,b+j+1);
+  };
+  const box=(x,y,z,w,h,d)=>{
+    const a=[x-w/2,y-h/2,z-d/2],b=[x+w/2,y+h/2,z+d/2];
+    const v=(i,j,k)=>[i?a[0]:b[0],j?a[1]:b[1],k?a[2]:b[2]];
+    face([v(1,1,1),v(0,1,1),v(0,0,1),v(1,0,1)],[0,0,-1]);
+    face([v(0,1,0),v(1,1,0),v(1,0,0),v(0,0,0)],[0,0,1]);
+    face([v(1,1,0),v(1,1,1),v(1,0,1),v(1,0,0)],[-1,0,0]);
+    face([v(0,1,1),v(0,1,0),v(0,0,0),v(0,0,1)],[1,0,0]);
+    face([v(1,0,1),v(0,0,1),v(0,0,0),v(1,0,0)],[0,1,0]);
+    face([v(1,1,0),v(0,1,0),v(0,1,1),v(1,1,1)],[0,-1,0]);
+  };
+  const finish=()=>createMesh(p,n,idx);
+  return {face,box,finish};
+}
+function detailRoundOutline(hx,hz,r){
+  const out=[],arc=(x,z,a)=>{for(let j=0;j<=5;j++){const t=a+j*Math.PI/10;out.push([x+r*Math.cos(t),z+r*Math.sin(t)]);}};
+  arc(-hx+r,-hz+r,Math.PI);
+  const hole=out.length;out.push([-.32*hx,-hz],[.32*hx,-hz]);
+  arc(hx-r,-hz+r,-Math.PI/2);
+  arc(hx-r,hz-r,0);arc(-hx+r,hz-r,Math.PI/2);
+  return {out,hole};
+}
+function makeMoldedCrate(style){
+  const scoop=style==="scoop",closed=style==="closed",slot=!scoop;
+  const shell=rackMeshBuilder(),rim=rackMeshBuilder(),ribs=rackMeshBuilder(),lid=rackMeshBuilder();
+  const levels=[.025,.075,.14,.72,.79,.88,.93,.97];
+  const f=(y,inner=false)=>{
+    const w=.433+.050*Math.min(1,y/.93)-(inner?.021:0);
+    const d=.435+.043*Math.min(1,y/.93)-(inner?.021:0);
+    const {out,hole}=detailRoundOutline(w,d,.045);
+    return {ring:out.map(([x,z])=>[x,scoop&&y>.14?.14+(y-.14)*(.37+.63*(z/d+1)/2):y,z]),hole};
+  };
+  const outer=levels.map(y=>f(y)),inner=levels.map(y=>f(y,true));
+  const strip=(batch,a,b,reverse=false,skip=-1)=>{
+    for(let i=0;i<a.length;i++){
+      if(i===skip)continue;
+      const j=(i+1)%a.length,quad=[a[i],b[i],b[j],a[j]];
+      batch.face(reverse?quad.reverse():quad);
+    }
+  };
+  const plane=(batch,ring,up=true)=>{
+    const cy=ring.reduce((s,a)=>s+a[1],0)/ring.length,center=[0,cy,0];
+    for(let i=0;i<ring.length;i++){const j=(i+1)%ring.length;batch.face(up?[center,ring[j],ring[i]]:[center,ring[i],ring[j]],up?[0,1,0]:[0,-1,0]);}
+  };
+  for(let i=0;i<levels.length-1;i++){
+    const a=outer[i],b=outer[i+1],c=inner[i],d=inner[i+1];
+    const skip=slot&&levels[i]===.79?a.hole:-1;
+    strip(shell,a.ring,b.ring,false,skip);
+    if(i>0)strip(shell,c.ring,d.ring,true,skip);
+    if(skip>=0){
+      const k=skip,j=k+1;
+      shell.face([a.ring[k],c.ring[k],c.ring[j],a.ring[j]],[0,1,0]);
+      shell.face([b.ring[k],b.ring[j],d.ring[j],d.ring[k]],[0,-1,0]);
+      shell.face([a.ring[k],b.ring[k],d.ring[k],c.ring[k]],[1,0,0]);
+      shell.face([a.ring[j],c.ring[j],d.ring[j],b.ring[j]],[-1,0,0]);
+    }
+  }
+  plane(shell,outer[0].ring,false);plane(shell,inner[1].ring,true);
+  const lip0=outer[levels.length-2].ring;
+  const lip1=outer[levels.length-1].ring;
+  const spread=(a,s,y)=>a.map(v=>[v[0]*s,v[1]+y,v[2]*s]);
+  const lipOuter=spread(lip1,1.025,0);
+  const lipTop=spread(lipOuter,1.002,.018);
+  strip(rim,lip0,spread(lip0,1.025,.01));
+  strip(rim,spread(lip0,1.025,.01),lipOuter);
+  strip(rim,lipOuter,lipTop);
+  strip(rim,lipTop,inner[levels.length-1].ring,true);
+  const foot1=f(.025).ring,foot0=spread(foot1,.95,-.025);
+  strip(ribs,foot0,foot1);plane(ribs,foot0,false);
+  // Mold the ribs on the *outer* tapered wall. Each inner rib face sits just
+  // into that wall, leaving the interior entirely clear of decorative strips.
+  const rib=(side,axis,location)=>{
+    const row=(y)=>{
+      const hx=.433+.050*Math.min(1,y/.93),hz=.435+.043*Math.min(1,y/.93);
+      const wall=axis===2?hz:hx,z=axis===2?side*hz:location;
+      const yy=scoop&&y>.14?.14+(y-.14)*(.37+.63*(z/hz+1)/2):y;
+      const w=y<.2?.016:.011;
+      const p=(x,r)=>axis===2?[location+x,yy,side*r]:[side*r,yy,location+x];
+      return [p(-w,wall-.003),p(w,wall-.003),p(w,wall+.017),p(-w,wall+.017)];
+    };
+    const low=row(.105),high=row(.70);
+    for(let i=0;i<4;i++){const j=(i+1)%4;ribs.face([low[i],high[i],high[j],low[j]]);}
+    ribs.face(low.slice().reverse());ribs.face(high);
+  };
+  for(const side of [-1,1]){
+    for(const x of [-.345,-.205,.205,.345])rib(side,2,x);
+    for(const z of [-.32,-.14,.14,.32])rib(side,0,z);
+    // Continuous molded lower rail and formed horizontal shoulder.
+    ribs.box(0,.15,side*.449,.81,.028,.015);
+    ribs.box(side*.450,.15,0,.015,.028,.81);
+    if(!scoop)ribs.box(0,.735,side*.476,.84,.028,.012);
+  }
+  // A closed lid is a rounded raised plate with a visible shallow skirt and stacking border.
+  if(closed){
+    const ring=(y,w,d)=>detailRoundOutline(w,d,.055).out.map(([x,z])=>[x,y,z]);
+    const a=ring(.955,.486,.485),b=ring(.992,.499,.495),c=ring(1,.475,.471);
+    strip(lid,a,b);strip(lid,b,c);plane(lid,c,true);plane(lid,a,false);
+    lid.box(0,.986,0,.67,.010,.66);
+  }
+  return {shell:shell.finish(),rim:rim.finish(),ribs:ribs.finish(),lid:closed?lid.finish():null};
+}
+function drawMoldedCrate(o,x,y,z,w,h,d,color,style="open",transparent=false){
+  const m=rackDetailMesh("crate-"+style,()=>makeMoldedCrate(style)),pos=localPos(o,x,y,z);
+  const matrix=modelMatrix(...pos,w,h,d,o.yaw);
+  drawMesh(m.shell,matrix,color,false);
+  drawMesh(m.rim,matrix,transparent?"#a6bec2":shelfTint(color,1.09),false);
+  drawMesh(m.ribs,matrix,transparent?"#a6bec2":shelfTint(color,.91),false);
+  if(m.lid)drawMesh(m.lid,matrix,shelfTint(color,1.11),false);
+}
+// Axis is local Y. A closed radial section gives genuine annular holes and metallic shoulders.
+function makeRackTurned(profile,segments=32){
+  const p=[],n=[],ind=[];
+  for(let k=0;k<profile.length-1;k++){
+    const [r0,y0]=profile[k],[r1,y1]=profile[k+1];
+    const dy=y1-y0,dr=r1-r0;
+    if(Math.abs(dy)+Math.abs(dr)<1e-9)continue;
+    for(let i=0;i<segments;i++){
+      const a=i*Math.PI*2/segments,b=(i+1)*Math.PI*2/segments,m=(a+b)/2;
+      const q=(r,y,t)=>[r*Math.cos(t),y,r*Math.sin(t)];
+      const normal=t=>normalize([dy*Math.cos(t),-dr,dy*Math.sin(t)]);
+      const verts=[q(r0,y0,a),q(r1,y1,a),q(r1,y1,b),q(r0,y0,b)];
+      const normals=segments===6?Array(4).fill(normal(m)):[normal(a),normal(a),normal(b),normal(b)];
+      const off=p.length/3;for(let j=0;j<4;j++){p.push(...verts[j]);n.push(...normals[j]);}
+      ind.push(off,off+1,off+2,off,off+2,off+3);
+    }
+  }
+  return createMesh(p,n,ind);
+}
+function rackTurned(key,profile,segments=32){return rackDetailMesh("turn-"+key,()=>makeRackTurned(profile,segments));}
+function rackMetal(o,mesh,x,y,z,r,h,color,rx=0,rz=0,yaw=0){
+  const pt=localPos(o,x,y,z);
+  drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw+yaw,rx,rz),color,false);
+}
+const metalPalette={steel:"#b8c3c7",chrome:"#d7e0e1",dark:"#5d686c",brass:"#c0a568",rubber:"#273036"};
+function rackNutMesh(){
+  return rackTurned("nut",[[.50,-.5],[.88,-.5],[1,-.34],[1,.34],[.88,.5],[.50,.5],[.50,-.5]],6);
+}
+function rackWasherMesh(){
+  return rackTurned("washer",[[.48,-.5],[.96,-.5],[1,-.30],[1,.30],[.96,.5],[.48,.5],[.48,-.5]],32);
+}
+function rackBoltMesh(){
+  const profile=[[0,-.5],[.78,-.5],[.92,-.41],[.92,-.22],[.64,-.18],[.49,-.16]];
+  for(let i=0;i<6;i++){const y=-.12+i*.092;profile.push([.48,y],[.58,y+.025],[.48,y+.054]);}
+  profile.push([.43,.5],[0,.5]);
+  return rackTurned("bolt",profile,12);
+}
+function rackLooseParts(o,x,y,z,w,d,kind){
+  const n=rackNutMesh(),wash=rackWasherMesh(),bolt=rackBoltMesh();
+  const draw=(m,dx,dz,r,h,cy,c,rx=0,rz=0,yaw=0)=>rackMetal(o,m,x+dx,y+cy,z+dz,r,h,c,rx,rz,yaw);
+  if(kind%4===0){
+    draw(bolt,-w*.20,-d*.12,.016,.047,.016,metalPalette.steel,Math.PI/2,0,.6);
+    draw(bolt,w*.20,d*.13,.014,.043,.014,metalPalette.dark,Math.PI/2,0,-.9);
+    draw(wash,-w*.04,d*.18,.020,.004,.002,metalPalette.chrome);
+    draw(n,w*.16,-d*.16,.018,.014,.007,metalPalette.steel);
+  }else if(kind%4===1){
+    for(let j=0;j<4;j++)draw(n,(j%2-.5)*w*.32,(Math.floor(j/2)-.5)*d*.36,.016+.003*(j%2),.014,.007,j===1?metalPalette.brass:metalPalette.steel,0,0,j*.5);
+    draw(wash,-w*.22,-d*.25,.022,.004,.002,metalPalette.chrome);
+  }else if(kind%4===2){
+    draw(wash,-w*.25,-d*.18,.023,.006,.003,metalPalette.dark);
+    draw(wash,w*.18,.02,.018,.007,.0035,metalPalette.rubber);
+    draw(wash,-w*.10,d*.19,.015,.004,.002,metalPalette.chrome);
+    draw(n,w*.22,-d*.18,.019,.024,.012,metalPalette.brass);
+  }else{
+    draw(n,-w*.22,-d*.15,.022,.025,.0125,metalPalette.steel);
+    draw(bolt,w*.13,d*.19,.015,.056,.015,metalPalette.steel,Math.PI/2,0,.8);
+    draw(n,w*.18,-d*.20,.018,.018,.009,metalPalette.brass);
+  }
+}
+function drawWoundRoll(o,x,y,z,r,len,rx=0,yaw=0,white="#e9ebe4"){
+  const body=rackTurned("paper",[[.28,-.5],[.98,-.5],[1,-.48],[1,.48],[.98,.5],[.28,.5],[.28,-.5]],64);
+  const core=rackTurned("paper-core",[[.24,-.5],[.30,-.5],[.30,.5],[.24,.5],[.24,-.5]],48);
+  const rings=rackDetailMesh("paper-edges",()=>{
+    const b=rackMeshBuilder(),N=64;
+    for(const y of [-.501,.501])for(let k=0;k<7;k++){
+      const rr=.36+k*.088,w=.008;
+      for(let i=0;i<N;i++){
+        const a=i*Math.PI*2/N,t=(i+1)*Math.PI*2/N,pt=(u,v)=>[u*Math.cos(v),y,u*Math.sin(v)];
+        const quad=[pt(rr,a),pt(rr+w,a),pt(rr+w,t),pt(rr,t)];
+        b.face(y>0?quad.reverse():quad,[0,Math.sign(y),0]);
+      }
+    }
+    return b.finish();
+  });
+  rackMetal(o,body,x,y,z,r,len,white,rx,0,yaw);
+  rackMetal(o,core,x,y,z,r,len*1.012,"#acaa96",rx,0,yaw);
+  rackMetal(o,rings,x,y,z,r,len,"#cdd0c7",rx,0,yaw);
+}
+
 function makeStorageRoll(){
   const p=[],n=[],idx=[],N=36,ri=.25;
   const quad=(a,b,c,d,normal)=>{const i=p.length/3;for(const v of [a,b,c,d]){p.push(...v);n.push(...normal);}idx.push(i,i+1,i+2,i,i+2,i+3);};
@@ -1979,7 +2183,7 @@ function drawStorageRoll(o,x,y,z,r,h,color,rx=0,rz=0){
 }
 function makeHoseTube(points,radius){
   // A continuous swept rubber tube, sharing vertices along the sampled centreline.
-  const p=[],normal=[],indices=[],segments=8;
+  const p=[],normal=[],indices=[],segments=14;
   const sub=(a,b)=>a.map((v,i)=>v-b[i]);
   const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   points.forEach((v,i)=>{
@@ -2013,21 +2217,22 @@ function buildPumpHoseGeometry(){
   for(let row=0;row<3;row++)for(let col=0;col<4;col++){
     const k=row*4+col,r=[.010,.012,.0125,.009,.013,.014,.011,.009,.010,.012,.011,.013][k];
     const cx=xs[col],top=levels[row]+.023+r;
-    const width=[.17,.185,.16,.165][(col+row)%4];
-    const drop=[.40,.425,.365,.415][(row*2+col)%4];
+    const width=[.157,.184,.169,.142][(col+row)%4];
+    const drop=[.417,.435,.352,.392][(row*2+col)%4];
     const endAngle=turns[k]*Math.PI*2+.55;
     const nodes=[];const count=Math.ceil((endAngle+.55)/(Math.PI/10));
     for(let i=0;i<=count;i++){
       const t=-.55+(endAngle+.55)*i/count;
-      const v=i/count,shape=1+.07*Math.sin(t+.4*k);
-      nodes.push([cx+width*Math.sin(t)*(1+.11*Math.sin(t+.8*k)),
+      const v=i/count,shape=1+.075*Math.sin(t+.4*k);
+      const sag=(1-Math.cos(t))*.5;
+      nodes.push([cx+width*Math.sin(t)*(1+.11*Math.sin(t+.8*k))+(k%2?-.023:.019)*sag,
         top-drop*.5*(1-Math.cos(t))*shape,
-        .115-.17*v+.012*Math.sin(2*t+.6*k)]);
+        .139-.214*v+.009*Math.sin(2*t+.6*k)]);
     }
     // Tail ends sag naturally from the loosely wound coil.
     const first=nodes[0],last=nodes[nodes.length-1];
-    nodes.unshift([first[0]-.045,Math.max(.115,first[1]-.16),first[2]-.012]);
-    nodes.push([last[0]+.025,Math.max(.115,last[1]-.13),last[2]-.018]);
+    nodes.unshift([first[0]-.038-(k%3)*.010,Math.max(levels[row]-.445,first[1]-.115-(k%3)*.025),first[2]-.012]);
+    nodes.push([last[0]+.020+(k%3)*.009,Math.max(levels[row]-.448,last[1]-.105-(k%2)*.029),last[2]-.018]);
     const points=sampleHoseCurve(nodes,4);
     const ends=[{point:points[0],dir:normalize(points[0].map((v,i)=>v-points[1][i]))},
       {point:points[points.length-1],dir:normalize(points[points.length-1].map((v,i)=>v-points[points.length-2][i]))}];
@@ -2057,24 +2262,26 @@ function renderPumpHoseRack(o){
     }
   }
   hoseRackGeometry ||= buildPumpHoseGeometry();
-  hoseFittingHex ||= makeCylinder(6);
+  hoseFittingHex ||= rackNutMesh();
+  const sleeve=rackTurned("hose-crimp",[[.68,-.5],[.94,-.5],[1,-.43],[1,-.29],[.91,-.27],[1,-.25],[1,-.10],[.91,-.08],[1,-.06],[1,.10],[.91,.12],[1,.14],[1,.36],[.92,.5],[.68,.5],[.68,-.5]],28);
+  const stem=rackTurned("hose-end",[[.48,-.5],[.92,-.5],[.99,-.39],[.99,-.10],[.78,-.07],[.78,.36],[.88,.41],[.78,.5],[.48,.5],[.48,-.5]],28);
   const [wx,wz]=roomToWorld(o.x,o.z);
   const model=modelMatrix(wx,0,wz,sx,sy,sz,o.yaw);
-  const rod=(a,b,r,c,hex=false)=>{
+  const rod=(a,b,r,c,mesh=cylinder)=>{
     const A=a.map((v,i)=>v*[sx,sy,sz][i]),B=b.map((v,i)=>v*[sx,sy,sz][i]);
     const delta=B.map((v,i)=>v-A[i]),len=Math.hypot(...delta);
     if(len<.00001)return;
     const center=A.map((v,i)=>(v+B[i])/2),p=localPos(o,...center);
-    drawMesh(hex?hoseFittingHex:cylinder,modelMatrix(...p,r*sx,len,r*sz,o.yaw,
+    drawMesh(mesh,modelMatrix(...p,r*sx,len,r*sz,o.yaw,
       Math.atan2(delta[2],Math.hypot(delta[0],delta[1])),Math.atan2(-delta[0],delta[1])),c,false);
   };
   hoseRackGeometry.forEach(h=>{
     drawMesh(h.mesh,model,h.color,false);
     for(const e of h.ends){
       const point=t=>e.point.map((v,i)=>v+e.dir[i]*t);
-      rod(point(-.006),point(.032),h.r*1.28,"#a5b2b8");
-      rod(point(.030),point(.048),h.r*1.44,h.fitting,true);
-      rod(point(.047),point(.062),h.r*.89,"#bec8ca");
+      rod(point(-.009),point(.030),h.r*1.32,metalPalette.steel,sleeve);
+      rod(point(.029),point(.051),h.r*1.48,h.fitting.includes("b6a477")?metalPalette.brass:metalPalette.chrome,hoseFittingHex);
+      rod(point(.049),point(.069),h.r*1.02,metalPalette.chrome,stem);
     }
   });
 }
@@ -2094,53 +2301,72 @@ function renderPumpStorageRack(o){
     p(0,y+.022,0,1.10,.020,.402,deck);
   }
   const top=decks.map(y=>y+.032);
-  const bin=(x,y,z,w,h,d,c)=>{
-    const darkc=shelfTint(c,.78),lip=shelfTint(c,1.16);
-    p(x,y+.012,z,w,.024,d,c);
-    for(const s of [-1,1]){
-      p(x+s*(w/2-.009),y+h/2,z,.018,h,d,c);
-      p(x,y+h/2,z+s*(d/2-.009),w-.032,h,.018,c);
-      p(x+s*(w/2-.006),y+h,z,.023,.016,d,lip);
-      p(x,y+h,z+s*(d/2-.007),w,.016,.022,lip);
-    }
-    p(x,y+h*.65,z-d/2-.002,w*.29,.025,.01,darkc);
-    for(const ix of [-.35,-.17,.17,.35])p(x+w*ix,y+h*.46,z-d/2-.003,.008,h*.58,.008,lip);
+  const crate=(x,y,z,w,h,d,c,type="open",transparent=false)=>drawMoldedCrate(o,x*sx,y*sy,z*sz,w*sx,h*sy,d*sz,c,type,transparent);
+  const mm=(mesh,x,y,z,r,h,c,rx=0,rz=0,yaw=0)=>{
+    rackMetal(o,mesh,x*sx,y*sy,z*sz,r*sx,h*sy,c,rx,rz,yaw);
   };
-  const caseBox=(x,y,z,w,h,d,c)=>{
-    p(x,y+(h-.021)/2,z,w,h-.021,d,c);
-    p(x,y+h-.0105,z,w*1.015,.021,d*1.015,shelfTint(c,1.22));
-    p(x,y+h*.58,z-d/2-.006,w*.28,.028,.011,"#29343c");
-    for(const t of [-1,1])p(x+t*w*.38,y+h*.69,z-d/2-.007,.018,.044,.012,"#87979c");
-  };
-  // Floor / cylinder rods: their lower tangents rest directly on the lowest board.
-  for(let i=0;i<3;i++){
-    const r=.025+i*.012,xx=.32-i*.11,zz=-.13+i*.105;
-    p(xx,top[0]+r,zz,r,.55-i*.05,r,i===1?"#343b40":"#a9b7bd",Math.PI/2,0,"cylinder",Math.PI/2);
-    p(xx-.22,top[0]+r,zz,r*1.04,.035,r*1.04,"#87969e",Math.PI/2,0,"cylinder",Math.PI/2);
+  const caseBox=(x,y,z,w,h,d,c)=>crate(x,y,z,w,h,d,c,"closed");
+  const cylinderBody=rackTurned("cylinder-body",[[.58,-.5],[.86,-.5],[.98,-.43],[.98,-.36],[.87,-.34],[.87,.30],[1,.32],[1,.41],[.90,.50],[.58,.50],[.58,-.5]],32);
+  // Horizontal hydraulic pieces, stepped gland and polished output rods.
+  for(const [i,xx,zz,r] of [[0,.29,-.13,.032],[1,.23,-.018,.040],[2,.26,.115,.026]]){
+    const y=top[0]+r;
+    mm(cylinderBody,xx+.075,y,zz,r,.39,i===1?metalPalette.rubber:metalPalette.steel,Math.PI/2,0,Math.PI/2);
+    p(xx-.17,y,zz,r*.58,.28,r*.58,metalPalette.chrome,Math.PI/2,0,"cylinder",Math.PI/2);
+    mm(rackNutMesh(),xx-.31,y,zz,r*.63,.025,metalPalette.steel,Math.PI/2,0,Math.PI/2);
+    mm(rackWasherMesh(),xx+.269,y,zz,r*.91,.012,metalPalette.dark,Math.PI/2,0,Math.PI/2);
   }
-  p(-.385,top[0]+.045,0,.21,.09,.23,blue);
-  p(-.385,top[0]+.115,0,.16,.09,.18,dark);
-  p(-.385,top[0]+.170,-.055,.195,.028,.035,"#9ba9ad");
-  p(-.385,top[0]+.170,.055,.195,.028,.035,"#7f8d94");
-  // Two blue bins, a clear open parts box and a small black case.
-  bin(.39,top[1],-.010,.26,.155,.32,"#1869a9");
-  bin(.095,top[1],-.010,.25,.145,.32,"#2878b9");
-  bin(-.175,top[1],-.015,.23,.133,.31,"#a6bec2");
-  for(const x of [-.235,-.17,-.105])p(x,top[1]+.037,-.035,.041,.050,.055,"#809097",0,0,"box");
-  caseBox(-.445,top[1],.01,.18,.115,.285,"#30373b");
-  // Hydraulic fittings and valve blocks, with compact supported test fixture.
-  for(const [x,w,h,d] of [[.41,.245,.092,.245],[.14,.23,.12,.25],[-.13,.21,.085,.205]]){
-    p(x,top[2]+h/2,0,w,h,d,"#838d93");
-    for(const z of [-.066,.060])for(const dx of [-.047,.047]){
-      p(x+dx,top[2]+h+.012,z,.023,.024,.023,"#acb8b9",0,0,"cylinder");
-      p(x+dx,top[2]+h+.027,z,.013,.009,.013,"#414a4d",0,0,"cylinder");
+  // Bench vice: swivel base, cast body, two replaceable jaws, guide and lead screw.
+  p(-.375,top[0]+.014,0,.088,.028,.088,"#236da4",0,0,"cylinder");
+  p(-.375,top[0]+.061,.022,.167,.088,.178,"#21689c");
+  p(-.375,top[0]+.120,.073,.177,.066,.062,"#236caa");
+  p(-.375,top[0]+.120,-.072,.177,.066,.062,"#236caa");
+  for(const z of [-.037,.038]){
+    p(-.375,top[0]+.160,z,.175,.025,.023,metalPalette.chrome);
+    for(const dx of [-.054,.054])mm(rackNutMesh(),-.375+dx,top[0]+.175,z,.008,.004,metalPalette.dark);
+  }
+  p(-.375,top[0]+.073,-.060,.017,.178,.017,metalPalette.steel,Math.PI/2,0,"cylinder");
+  p(-.375,top[0]+.071,-.166,.025,.022,.025,metalPalette.dark,Math.PI/2,0,"cylinder");
+  p(-.375,top[0]+.071,-.184,.006,.140,.006,metalPalette.chrome,0,0,"cylinder");
+  for(const y of [top[0]+.006,top[0]+.136])p(-.375,y,-.184,.012,.012,.012,metalPalette.chrome,0,0,"sphere");
+  // Real open injection-molded boxes, with a translucent parts box and loose fittings.
+  crate(.39,top[1],-.010,.26,.155,.32,"#1869a9");
+  crate(.095,top[1],-.010,.25,.145,.32,"#2878b9");
+  crate(-.175,top[1],-.015,.23,.133,.31,"#a6bec2","open",true);
+  rackLooseParts(o,.39*sx,(top[1]+.014)*sy,-.010*sz,.21*sx,.26*sz,1);
+  rackLooseParts(o,.095*sx,(top[1]+.013)*sy,-.010*sz,.20*sx,.25*sz,0);
+  rackLooseParts(o,-.175*sx,(top[1]+.014)*sy,-.015*sz,.18*sx,.24*sz,3);
+  caseBox(-.445,top[1],.030,.18,.115,.255,"#30373b");
+  mm(rackWasherMesh(),-.445,top[1]+.119,-.070,.045,.009,metalPalette.brass);
+  // Machined manifold blocks with stepped annular ports, mounting feet and screw plugs.
+  const port=rackTurned("manifold-port",[[.42,-.5],[.84,-.5],[1,-.31],[1,.08],[.80,.12],[.80,.5],[.42,.5],[.42,-.5]],6);
+  const darkPort=rackTurned("manifold-bore",[[.62,-.5],[1,-.5],[1,.5],[.62,.5],[.62,-.5]],24);
+  p(.45,top[2]+.023,.025,.18,.046,.235,"#354647");
+  p(.42,top[2]+.072,-.044,.033,.106,.033,metalPalette.steel,Math.PI/2,0,"cylinder",Math.PI/2);
+  mm(rackNutMesh(),.366,top[2]+.072,-.044,.040,.028,metalPalette.chrome,Math.PI/2,0,Math.PI/2);
+  for(const [x,w,h,d] of [[.155,.220,.105,.249],[-.105,.216,.119,.212]]){
+    for(const dx of [-w*.35,w*.35])p(x+dx,top[2]+.010,0,.045,.020,d*.92,metalPalette.dark);
+    p(x,top[2]+.020+h/2,0,w,h,d,"#919da0");
+    for(const z of [-.058,.058])for(const dx of [-.051,.051]){
+      mm(port,x+dx,top[2]+.020+h+.015,z,.024,.030,metalPalette.chrome);
+      mm(darkPort,x+dx,top[2]+.020+h+.030,z,.013,.006,metalPalette.dark);
+    }
+    for(const dx of [-.067,0,.067]){
+      mm(port,x+dx,top[2]+h*.56+.020,-d/2-.009,.021,.018,metalPalette.steel,Math.PI/2);
+      mm(darkPort,x+dx,top[2]+h*.56+.020,-d/2-.019,.012,.004,metalPalette.dark,Math.PI/2);
     }
   }
-  for(const x of [-.50,-.27])for(const z of [-.115,.115])p(x,top[2]+.10,z,.025,.20,.025,"#a6b5bd");
-  for(const y of [top[2]+.012,top[2]+.19]){
-    for(const z of [-.115,.115])p(-.385,y,z,.255,.025,.025,"#a9b8bf");
-    for(const x of [-.50,-.27])p(x,y,0,.025,.025,.24,"#a9b8bf");
+  // Small aluminium extrusion test fixture: supported frame and an interior plate.
+  for(const x of [-.50,-.27])for(const z of [-.12,.12]){
+    p(x,top[2]+.105,z,.026,.21,.026,"#a6b5bd");
+    p(x,top[2]+.105,z-.014,.005,.19,.004,"#5b686c");
   }
+  for(const y of [top[2]+.013,top[2]+.105,top[2]+.201]){
+    for(const z of [-.12,.12])p(-.385,y,z,.255,.022,.026,"#a9b8bf");
+    for(const x of [-.50,-.27])p(x,y,0,.026,.022,.24,"#a9b8bf");
+    for(const x of [-.50,-.27])for(const z of [-.12,.12])mm(rackNutMesh(),x,y+.014,z,.009,.008,metalPalette.dark);
+  }
+  p(-.385,top[2]+.142,0,.194,.025,.20,"#8c9b9f");
+  p(-.385,top[2]+.175,-.055,.088,.025,.027,"#be4f3d");
   // Five molded hats rest on the board, with the small case behind them.
   caseBox(0,top[3],.136,.38,.19,.13,"#393a3c");
   p(0,top[3]+.16,.067,.25,.022,.016,"#d8ab2e");
@@ -2149,11 +2375,11 @@ function renderPumpStorageRack(o){
   [-.436,-.218,0,.218,.436].forEach((x,i)=>{
     const pt=localPos(o,x*sx,top[3]*sy,-.066*sz);
     const m=modelMatrix(...pt,.91*sx,.91*sy,.91*sz,o.yaw+[.06,-.06,.025,-.04,.05][i]);
-    drawMesh(hat.shell,m,helmetColors[i],false);drawMesh(hat.rim,m,"#266791",false);
+    drawMesh(hat.shell,m,helmetColors[i],false);drawMesh(hat.rim,m,shelfTint(helmetColors[i],.94),false);
     drawMesh(hat.band,m,"#384347",false);drawMesh(hat.web,m,"#8f9da2",false);
   });
-  // Three white rolls, with a real through core rather than a dark painted circle.
-  [-.335,0,.335].forEach((x,i)=>drawStorageRoll(o,x*sx,(top[4]+.082)*sy,0,.124*sx,.164*sy,["#eceee8","#f1f3ed","#e1e4df"][i]));
+  // Three wound rolls lying horizontally, with concentric exposed edges and open paper cores.
+  [[-.295,.082,.176],[.015,.085,.182],[.320,.080,.182]].forEach(([x,r,len],i)=>drawWoundRoll(o,x*sx,(top[4]+r)*sy,0,r*sx,len*sz,Math.PI/2,0,["#eceee8","#f1f3ed","#e1e4df"][i]));
 }
 
 function renderObject(o){
@@ -2229,30 +2455,13 @@ function renderObject(o){
         part(o,innerW/2-.012,y+.012,0,.014,.012,innerD-.045,"#778287");
       }
     };
-    const addCase=(x,y,z,w,h,d,color,tag)=>{
-      const lid=heavyRack?shelfTint(color,1.13):(color==="#343a40"?"#555e64":(color==="#4b5d70"?"#71849a":"#747d78"));
-      part(o,x,y,z,w,h,d,color);
-      part(o,x,y+h/2+.010,z,w*(heavyRack?1.015:1.025),heavyRack?.020:.024,d*(heavyRack?1.015:1.025),lid);
-      const front=z-d/2-(heavyRack?.003:.009);
+    const addCase=(x,y,z,w,h,d,color,tag,style="open")=>{
       if(heavyRack){
-        // Cleaner molded storage box details for the upper shelves.
-        part(o,x,y-h/2-.004,z,w*.92,.008,d*.87,shelfTint(color,.78));
-        part(o,x,y+h/2-.006,z,w*.93,.004,d*.88,shelfTint(color,.90));
-        part(o,x,y+.016,front-.001,Math.min(.19,w*.60),.052,.010,"#d3dad9");
-        part(o,x,y+.016,front-.006,Math.min(.12,w*.38),.028,.006,tag);
-        part(o,x,y-.024,front-.008,Math.min(.10,w*.28),.026,.012,"#252d31");
-        part(o,x,y-.024,front-.014,Math.min(.060,w*.18),.010,.006,"#bac3c4");
-        for(const side of [-1,1]){
-          part(o,x+side*(w*.41),y+.004,front-.008,.014,.056,.010,"#bcc5c7");
-          part(o,x+side*(w*.34),y+.010,front-.008,.009,h*.72,.012,shelfTint(color,1.15));
-        }
+        drawMoldedCrate(o,x,y-h/2-.008,z,w,h+.028,d,color,style);
       }else{
-        // Front label, recessed pull and two metal latches on the storage case.
-        part(o,x,y+.018,front,Math.min(.18,w*.42),.040,.012,tag);
-        part(o,x,y-.035,front-.009,Math.min(.085,w*.24),.022,.014,"#20262a");
-        part(o,x,y-.035,front-.018,Math.min(.052,w*.15),.010,.010,"#aeb7bb");
-        for(const side of [-1,1])
-          part(o,x+side*(w*.40),y+.005,front-.010,.018,.052,.012,"#9da8aa");
+        part(o,x,y,z,w,h,d,color);
+        part(o,x,y+h/2+.010,z,w*1.025,.024,d*1.025,shelfTint(color,1.12));
+        part(o,x,y+.018,z-d/2-.009,Math.min(.18,w*.42),.040,.012,tag);
       }
     };
 
@@ -2263,13 +2472,13 @@ function renderObject(o){
       addFrame([.10,...shelfYs],[.10]);
       shelfYs.forEach(addDeck);
       const blue="#126db2",deepBlue="#16478c",yellow="#eac315",black="#272b2e";
-      const addBox=(x,baseY,w,h,d,color,z=0)=>{
+      const addBox=(x,baseY,w,h,d,color,z=0,style="open")=>{
         const bodyH=h-.028;
-        addCase(x,baseY+.008+bodyH/2,z,w,bodyH,d,color,shelfTint(color,1.12));
+        addCase(x,baseY+.008+bodyH/2,z,w,bodyH,d,color,shelfTint(color,1.12),style);
       };
       // The bottom row is supported by the floor, not by an absent board.
-      addBox(.641,0,.55,.315,.435,black);
-      addBox(.025,0,.59,.325,.435,"#2d3134");
+      addBox(.641,0,.55,.315,.435,black,0,"closed");
+      addBox(.025,0,.59,.325,.435,"#2d3134",0,"closed");
       addBox(-.664,0,.48,.302,.435,blue);
       // Existing tier dimensions, with the blue and yellow box rows restored.
       [.75,.25,-.25,-.75].forEach((x,i)=>addBox(x,shelfYs[0]+.020,.42,.33,.46,
@@ -2279,9 +2488,9 @@ function renderObject(o){
       const middle=shelfYs[2]+.020;
       // Local +X is the left side when viewing the working face (-Z).
       addBox(.448,middle,.37,.29,.43,blue);
-      addBox(.025,middle,.34,.16,.43,"#0d69ac");
+      addBox(.025,middle,.34,.16,.43,"#0d69ac",0,"closed");
       addBox(.025,middle+.160,.34,.16,.43,"#217db9");
-      addBox(-.564,middle,.70,.34,.44,black);
+      addBox(-.564,middle,.70,.34,.44,black,0,"closed");
       // Soft cable bundle at the outside end of the same board, resting on it.
       for(let i=0;i<3;i++)part(o,.825,middle+.014+.02784*i,.015,.20,.087,.25,"#272b2f",0,0,"ropeCoil");
       [.75,.25,-.25,-.75].forEach((x,i)=>addBox(x,shelfYs[3]+.020,.385,.23,.46,
@@ -2305,23 +2514,9 @@ function renderObject(o){
       part(o,0,.030,zF-.010,innerW-.045,.010,.020,deckEdge);
 
       const binDepth=Math.min(.414,innerD-.020); // 500 mm rack depth minus uprights and 10 mm fitting clearance
-      const addOpenBin=(x,baseY,w,h,d,body,label,reserved)=>{
-        const y=baseY+h/2;
-        const frontWallZ=-d/2+.006;
-        // One-piece-looking molded tray: bottom, rear wall, side walls and a low front retaining lip.
-        part(o,x,baseY+.010,0,w-.008,.020,d-.008,body);
-        part(o,x,y,d/2-.008,w-.008,h-.008,.016,"#737d80");
-        part(o,x-w/2+.008,y,0,.016,h-.008,d-.028,"#8b9495");
-        part(o,x+w/2-.008,y,0,.016,h-.008,d-.028,"#8b9495");
-        part(o,x,baseY+.044,frontWallZ,w-.008,.076,.012,"#788487");
-        // Front identification plate and recessed pull slot.
-        part(o,x,baseY+.046,frontWallZ-.008,w*.50,.026,.006,label);
-        part(o,x,baseY+.046,frontWallZ-.012,w*.19,.008,.004,"#303a40");
-        // Keep the two documented reserve bins visibly empty; the fittings in
-        // the other trays remain the original representative models, not inventory.
-        if(!reserved)for(let k=0;k<4;k++)
-          part(o,x-w*.30+k*w*.20,baseY+.035,-d*.12+(k%2)*d*.24,.014,.030,.014,
-            ["#b7bec1","#858f95","#c0a66b","#9da8ad"][k],0,0,"cylinder");
+      const addOpenBin=(x,baseY,w,h,d,body,label,reserved,index)=>{
+        drawMoldedCrate(o,x,baseY,0,w,h,d,body,"scoop");
+        if(!reserved)rackLooseParts(o,x,baseY+.012,0,w*.85,d*.88,index);
       };
       const binWidth=.234, binGap=(innerW-4*binWidth)/5, binPitch=binWidth+binGap;
       const binXs=[-1.5*binPitch,-.5*binPitch,.5*binPitch,1.5*binPitch];
@@ -2334,7 +2529,7 @@ function renderObject(o){
       binRows.forEach((row,ri)=>binXs.forEach((x,i)=>
         addOpenBin(x,row.base,binWidth,.14,binDepth,
           ["#858c8d","#798183","#92999a","#798487"][i],
-          ["#c1a66b","#9eabb0","#b6bdc0","#9da8ad"][i],row.label[i].startsWith("预留"))));
+          ["#c1a66b","#9eabb0","#b6bdc0","#9da8ad"][i],row.label[i].startsWith("预留"),ri*4+i)));
 
       // 120 × 80 cm perforated tool board.
       const boardBottom=1.035,boardTop=1.795,boardY=(boardBottom+boardTop)/2,boardH=boardTop-boardBottom;
@@ -2348,7 +2543,7 @@ function renderObject(o){
         part(o,x,boardY,boardZ-.003,.018,boardH+.02,.018,"#ad4626");
 
       const boardFace=boardZ-.013, toolFront=boardFace-.047;
-      const toolSteel="#aab6ba", grindSteel="#d2d9d8", darkSteel="#47565b", hookSteel="#88999e";
+      const toolSteel=metalPalette.steel, grindSteel=metalPalette.chrome, darkSteel=metalPalette.dark, hookSteel="#88999e";
       const rodOnBoard=(a,b,r,color=toolSteel)=>{
         const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2];
         const length=Math.hypot(dx,dy,dz);
@@ -2468,6 +2663,9 @@ function renderObject(o){
             [.027,.270],[.016,.278],[.013,.252],[.005,.241],[-.009,.242],[-.017,.253],
             [-.017,.275],[-.029,.271],[-.034,.249],[-.030,.224],[-.016,.203]],.012),
           ring:ring(.021,.011,.013),
+          adjustable:profile([[-.011,.029],[.011,.029],[.016,.168],[.038,.192],[.039,.243],
+            [.008,.257],[.007,.237],[.019,.221],[.014,.207],[-.008,.205],[-.019,.222],
+            [-.021,.247],[-.042,.245],[-.043,.202],[-.022,.176],[-.013,.150]],.014),
           hammer:profile([[-.077,.208],[-.059,.194],[-.025,.192],[.006,.196],[.027,.193],
             [.056,.179],[.067,.187],[.052,.216],[.021,.234],[-.046,.237],[-.062,.246],[-.077,.242]],.032),
           jawA:profile([[-.011,.133],[.010,.143],[.014,.175],[.011,.210],[.005,.251],
@@ -2546,11 +2744,18 @@ function renderObject(o){
       addSmallWrench(.09,1.60,.46);
       addSmallWrench(-.04,1.60,.48);
       addWrench(.17,1.285);
-      addWrench(.035,1.285);
+      {
+        const x=.035,y=1.285,z=toolFront,pt=localPos(o,x,y+.295,z);
+        drawMesh(toolMesh.adjustable,modelMatrix(...pt,1,1,1,o.yaw,0,Math.PI),toolSteel,false);
+        faceTool(toolMesh.ring,x,y+.268,z,grindSteel);
+        const wheel=rackTurned("adjust-wheel",[[.76,-.5],[1,-.42],[1,-.28],[.85,-.22],[1,-.16],[1,-.04],[.85,.02],[1,.08],[1,.20],[.85,.26],[1,.32],[1,.42],[.76,.5]],20);
+        rackMetal(o,wheel,x,y+.112,z-.009,.010,.023,grindSteel,0,Math.PI/2);
+        hook(x,y+.275,z);
+      }
       addPliers(-.40,1.395,"#d2b540");
       addPliers(-.25,1.39,"#b8533e");
       // A visible graduated row of smaller ring/open-end tools under the larger ones.
-      for(let i=0;i<8;i++)addSmallWrench(.455-i*.106,1.095,.38+.028*(i%4));
+      for(let i=0;i<8;i++)addSmallWrench(.455-i*.106,1.095,.51-.023*i);
       addScrewdriver(-.46,1.075,"#2b6292");
       addScrewdriver(-.355,1.075,"#c44838");
 
@@ -2570,9 +2775,11 @@ function renderObject(o){
       };
       basket(.425,-.044,.184,.25,.083);
       basket(.212,-.044,.19,.25,.086);
-      drawStorageRoll(o,.012,workY+.085,-.08,.085,.20,"#e7eae5",Math.PI/2);
-      part(o,-.215,workY+.021,-.115,.16,.042,.116,"#41494f");
-      part(o,-.215,workY+.045,-.115,.16,.009,.116,"#58636a");
+      drawWoundRoll(o,.012,workY+.085,-.08,.085,.20,Math.PI/2,0,"#e7eae5");
+      part(o,-.215,workY+.027,-.115,.16,.054,.116,"#343c40");
+      part(o,-.215,workY+.047,-.169,.15,.010,.004,"#798083");
+      part(o,-.215,workY+.043,-.173,.036,.009,.009,"#b1b6b6");
+      for(const x of [-.271,-.159])part(o,x,workY+.030,-.171,.009,.037,.006,"#585f60");
       rodOnBoard([-.46,workY+.015,-.090],[-.29,workY+.015,-.090],.005,"#b2bdbd");
       rodOnBoard([-.46,workY+.018,-.140],[-.40,workY+.018,-.140],.012,"#2b5984");
       rodOnBoard([-.40,workY+.018,-.140],[-.27,workY+.018,-.140],.004,grindSteel);
@@ -2582,10 +2789,7 @@ function renderObject(o){
       const addTopCase=(x,baseY,label,color,overallH)=>{
         const bodyH=overallH-.024; // lid thickness is included in the specified outside height
         const centerY=baseY+.008+bodyH/2;
-        addCase(x,centerY,0,.30,bodyH,topCaseDepth,color,"#8d999c");
-        const front=-topCaseDepth/2-.004;
-        part(o,x,centerY+.020,front,.16,.022,.006,"#edf1ef");
-        part(o,x,centerY-.020,front-.010,.070,.014,.006,"#1f262b");
+        addCase(x,centerY,0,.30,bodyH,topCaseDepth,color,"#8d999c",overallH<.25?"closed":"open");
       };
       // The boxes sit directly on the deck; their outside heights include the lid and clear the next beam.
       [-.40,0,.40].forEach((x,i)=>
