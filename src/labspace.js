@@ -4651,7 +4651,7 @@ function placeStockActions(bounds=null){
   stockActions.style.left=Math.round(Math.max(pad,Math.min(maxX,x)))+'px';
   stockActions.style.top=Math.round(Math.max(pad,Math.min(maxY,y)))+'px';
 }
-let stockBox=null,stockFrame=null,pendingStockPlace='',stockCloseLocation='',stockReturnState=null;
+let stockBox=null,stockFrame=null,pendingStockPlace='',pendingStockItem='',stockCloseLocation='',stockReturnState=null;
 const canonicalStockPlace=id=>stockMap.retiredSlots?.[id]||id;
 function captureStockView(){
   return {camera:structuredClone(camera),viewMode,zone:activeZoneFocus,zoneRestore:structuredClone(zoneFocusRestoreState),
@@ -4675,22 +4675,34 @@ function restoreStockView(saved){
 }
 const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
 const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
+function normalizeStockItem(raw){
+  const id=String(raw||'').trim().toUpperCase();
+  return /^[A-Z0-9][A-Z0-9_.-]{0,31}$/.test(id)?id:'';
+}
+function stockFrameUrl(place,item){
+  const query=new URLSearchParams();
+  if(publicStockEmbed)query.set('embed','1');
+  if(item)query.set('item',item);else if(place)query.set('place',place);
+  return (publicStockEmbed?sharedStockOrigin+'/':'./inventory.html')+'?'+query.toString();
+}
 function sendStockPlace(){
-  if(!stockFrame)return;
+  // A deep-linked material is loaded from its iframe URL. An empty place handshake must not close that detail.
+  if(!stockFrame||pendingStockItem)return;
   if(publicStockEmbed)stockFrame.contentWindow.postMessage({type:'labspace:stock-open',place:pendingStockPlace},sharedStockOrigin);
   else stockFrame.contentWindow.postMessage({openStock:pendingStockPlace},location.origin==='null'?'*':location.origin);
 }
-function openStock(id=''){
-  id=canonicalStockPlace(id);
+function openStock(id='',item=''){
+  id=canonicalStockPlace(id);item=normalizeStockItem(item);
   if(!stockDialog.open){stockReturnState=captureStockView();walkKeys.clear();walkDragLook=false;walkLastPointer=null;if(document.pointerLockElement===canvas)document.exitPointerLock();}
-  pendingStockPlace=id;
+  pendingStockPlace=item?'':id;pendingStockItem=item;
   if(!stockFrame){
     stockFrame=document.createElement('iframe');
     stockFrame.title='物资管理';
-    stockFrame.src=publicStockEmbed?sharedStockOrigin+'/?embed=1&place='+encodeURIComponent(id):'./inventory.html?place='+encodeURIComponent(id);
+    stockFrame.src=stockFrameUrl(pendingStockPlace,pendingStockItem);
     stockFrame.addEventListener('load',()=>{if(publicStockEmbed)sendStockPlace();});
     stockDialog.append(stockFrame);
-  }else sendStockPlace();
+  }else if(pendingStockItem)stockFrame.src=stockFrameUrl('',pendingStockItem);
+  else sendStockPlace();
   if(!stockDialog.open)stockDialog.showModal();
 }
 document.getElementById('stockOpen').onclick=()=>openStock();
@@ -4815,8 +4827,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       row.lastElementChild.append(line);
     }
   }).observe(panel,{childList:true,subtree:true});
-  const id=new URLSearchParams(location.search).get('place');
-  if(id)locateStock(id);
+  const params=new URLSearchParams(location.search),id=params.get('place'),item=normalizeStockItem(params.get('item'));
+  if(item&&params.get('book')!=='draft')openStock('',item);
+  else if(params.get('inventory')==='1')openStock(id||'');
+  else if(id)locateStock(id);
 });
 
 window.labspaceUI=Object.freeze({

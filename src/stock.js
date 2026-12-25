@@ -29,7 +29,7 @@ let S,tab='grid',q='',category='',mode='',filter='',position='',toastTimer;
 const admin=()=>S.me.admin&&!S.archiveSource;
 const labels=new Set(), archived=stockStore.domain.archived;
 let qrNotice='', activeLabelCodes=[];
-const sharedHref=code=>'http://127.0.0.1:10281/inventory.html'+(code?'?book=shared&item='+encodeURIComponent(code):'');
+const sharedHref=code=>'https://xuqixu-fzu.github.io/102-labspace/'+(code?'?item='+encodeURIComponent(code):'?inventory=1');
 const sharedLink=code=>'<a class="shared-entry" target="_blank" rel="noopener noreferrer" href="'+esc(sharedHref(code))+'">打开免令牌共享台账 ↗</a>';
 
 const user=id=>S.users.find(x=>x.id===id)?.name||'—';
@@ -73,7 +73,7 @@ const empty=s=>`<div class="empty">${esc(s)}</div>`;
 const openLoans=()=>S.orders.filter(x=>x.due&&x.leftQty);
 const overdue=()=>openLoans().filter(x=>x.due<S.today);
 function render(){
-  root.innerHTML=`<div id="modeBar"><span>${S.archiveSource?'旧私有台账历史 · 只读':S.shared?'GitHub 私有共享台账 · 本机授权':'当前设备本地草稿 · 未同步'}</span><div class="tools">${S.archiveSource?'<a class="shared-entry" target="_blank" rel="noopener noreferrer" href="https://lab102-inventory.twiggycat8.chatgpt.site/">打开新版在线台账</a>':S.shared?'':sharedLink('')}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
+  root.innerHTML=`<div id="modeBar"><span>${S.archiveSource?'旧私有台账历史 · 只读':S.shared?'GitHub 私有共享台账 · 本机授权':'当前设备本地草稿 · 未同步'}</span><div class="tools">${S.archiveSource?'<a class="shared-entry" target="_blank" rel="noopener noreferrer" href="https://xuqixu-fzu.github.io/102-labspace/?inventory=1">打开新版在线台账</a>':S.shared?'':sharedLink('')}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
     ${btn('back','返回三维总平台','','scene','scene')}</nav>
     <main><header><div><div class="eyebrow">102 试验室　/　物资管理</div><h1>${names[tab]}</h1></div>
     <div class="tools">${btn('refresh','刷新','','','refresh')}${admin()?btn('create','新增物资','','primary','plus'):''}</div></header>
@@ -377,12 +377,12 @@ async function sync(){
     if(!modal.open&&(v.id!==S.me?.id||v.version!==S.version||v.today!==S.today||v.head!==S.head))await load();
   }catch(e){notify(e.message);}
 }
-const newInventory='https://lab102-inventory.twiggycat8.chatgpt.site/';
+const newInventory='https://xuqixu-fzu.github.io/102-labspace/';
 function onlineUrl(placeId=''){
   const current=new URLSearchParams(location.search),u=new URL(newInventory);
-  const item=current.get('item'),book=current.get('book');
-  if(item&&book!=='draft')u.searchParams.set('item',item);
-  else if(placeId||current.get('place'))u.searchParams.set('place',placeId||current.get('place'));
+  const item=String(current.get('item')||'').trim().toUpperCase(),book=current.get('book');
+  if(/^[A-Z0-9][A-Z0-9_.-]{0,31}$/.test(item)&&book!=='draft')u.searchParams.set('item',item);
+  else {u.searchParams.set('inventory','1');const place=String(placeId||current.get('place')||'').trim().toUpperCase();if(/^(?:R01|R02|P01|P02)-L\d{2}(?:-B\d{2})?$/.test(place))u.searchParams.set('place',place);}
   return u.href;
 }
 function onlineBridge(){

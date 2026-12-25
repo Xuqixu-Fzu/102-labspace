@@ -15,6 +15,7 @@ const url='http://127.0.0.1:'+srv.address().port+'/inventory.html', browser=awai
 try{
  const p=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];p.on('pageerror',e=>errors.push(e.message));
  await p.goto(url);await p.locator('.racks').waitFor();
+ const urls=await p.evaluate(()=>[StockLabels.link('WZ-0001','shared'),StockLabels.link('QA-01','draft')]);assert.equal(urls[0],'https://xuqixu-fzu.github.io/102-labspace/?item=WZ-0001');assert.equal(urls[1],'https://xuqixu-fzu.github.io/102-labspace/inventory.html?book=draft&item=QA-01');
  await p.evaluate(async()=>{
    const domain=stockStore.domain,map=inventoryMap;
    let s=domain.initial();

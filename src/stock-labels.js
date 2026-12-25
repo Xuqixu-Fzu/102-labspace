@@ -1,8 +1,8 @@
 /* Local SVG labels; browser printing uses an A4 physical-size grid. */
 window.StockLabels=(()=>{
-  const publicEntry='https://xuqixu-fzu.github.io/102-labspace/inventory.html';
+  const publicEntry='https://xuqixu-fzu.github.io/102-labspace/';
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const link=(code,kind='shared')=>publicEntry+'?book='+encodeURIComponent(kind)+'&item='+encodeURIComponent(code);
+  const link=(code,kind='shared')=>kind==='shared'?publicEntry+'?item='+encodeURIComponent(code):publicEntry+'inventory.html?book='+encodeURIComponent(kind)+'&item='+encodeURIComponent(code);
   function record(i,kind='shared',base=null){
     const code=String(i.code||'').toUpperCase();
     if(!/^[A-Z0-9][A-Z0-9_.-]{0,31}$/.test(code))throw Error('物资编号无效');
