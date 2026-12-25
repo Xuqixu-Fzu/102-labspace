@@ -23,3 +23,10 @@
 !scripts/test-browser.mjs
 !docs/
 !docs/publication.md
+
+!inventory.html
+!src/stock.js
+!src/stock.css
+!src/stock-store.js
+!src/boxes.js
+!scripts/test-stock.mjs

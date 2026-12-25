@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const root = new URL('../', import.meta.url);
 const source = new URL('src/index.template.html', root);
 const target = new URL('index.html', root);
-const runtime = ['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const runtime = ['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 let body = (await readFile(source, 'utf8')).trimEnd();
 for (const path of runtime) {
   const marker = '"./'+path+'"';

@@ -4309,11 +4309,15 @@ document.addEventListener("pointerlockchange",()=>{
 document.addEventListener("pointerlockerror",()=>{
   if(walkMode){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
 });
-function finishPointerInteraction(){
+function finishPointerInteraction(e){
   if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
   if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
     if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
-    else selectObject(dragState.obj.id);
+    else {
+      const box=boxHit(dragState.obj,getRay(e.clientX,e.clientY));
+      if(box){dragState=null;locateStock(box.id);openStock(box.id);return;}
+      selectObject(dragState.obj.id);
+    }
   }
   dragState=null;
 }
@@ -4576,6 +4580,151 @@ function readLabUI(){
     measured:!!o&&uiMeasuredObjectId===o.id&&!labLayoutEditing()
   };
 }
+// 此段只在本地服务响应中嵌入现有场景闭包，使用与原渲染器相同的坐标、层高及投影。
+let inventoryTarget=null;
+// 油管架前的泵站会遮住下层。只在定位浏览时隐藏前景，退出聚焦或进入编辑即恢复。
+const visibleInLayout=isObjectEffectivelyVisible;
+isObjectEffectivelyVisible=function(o){
+  if(inventoryTarget?.id==='pump-hose-rack'&&selectedId===inventoryTarget.id&&activeZoneFocus==='pump'
+     &&!walkMode&&!labLayoutEditing()&&o?.id==='pump-station')return false;
+  return visibleInLayout(o);
+};
+window.focusInventoryLayer=(id,num)=>{
+  const o=objects.find(row=>row.id===id&&row.visible!==false);
+  if(!o||!rackLayerHeightIntervals(o)[num-1])return false;
+  if(activeZoneFocus!==o.zoneId)toggleZoneFocus(o.zoneId);
+  inventoryTarget={id,num};
+  if(!revealUIObject(id,true))return false;
+  const aspect=canvas.clientWidth/Math.max(canvas.clientHeight,1);
+  camera.yaw=(o.yaw||0)+Math.PI+.11;
+  camera.pitch=.135;
+  camera.target[1]=o.h*.5;
+  camera.distance=Math.max(o.h*1.63,o.w*1.6/Math.max(.45,aspect))+.25;
+  return true;
+};
+function markInventoryLayer(){
+  if(!inventoryTarget||walkMode||labLayoutEditing()||selectedId!==inventoryTarget.id)return;
+  const o=objects.find(x=>x.id===selectedId);
+  if(!o||!isObjectEffectivelyVisible(o))return;
+  const span=rackLayerHeightIntervals(o)[inventoryTarget.num-1];
+  if(!span)return;
+  const points=[[-1,span.lo],[1,span.lo],[1,span.hi],[-1,span.hi]]
+    .map(([x,h])=>projectOverlayPoint(localPos(o,x*o.w*.5,h,-o.d*.5-.012)));
+  if(points.some(p=>!p))return;
+  const ctx=measureCtx;
+  ctx.save();ctx.setTransform(overlayDpr,0,0,overlayDpr,0,0);
+  ctx.beginPath();points.forEach(({x,y},i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();
+  ctx.fillStyle='rgba(30,232,195,.14)';ctx.fill();
+  ctx.strokeStyle='#024c4d';ctx.lineWidth=5;ctx.stroke();
+  ctx.strokeStyle='#60ffe0';ctx.lineWidth=2.5;ctx.stroke();
+  const x=Math.max(...points.map(p=>p.x)),y=points.reduce((v,p)=>v+p.y/4,0);
+  const cx=Math.min(canvas.clientWidth-28,x+26);
+  ctx.fillStyle='#045a56';ctx.beginPath();ctx.roundRect(cx-20,y-13,40,26,5);ctx.fill();
+  ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 13px Segoe UI';
+  ctx.fillText('L'+String(inventoryTarget.num).padStart(2,'0'),cx,y);
+  ctx.restore();
+}
+
+
+const stockMap=window.inventoryMap;
+const stockDialog=document.getElementById('stockWindow');
+const stockTarget=document.createElement('button');
+stockTarget.id='stockTarget';stockTarget.type='button';stockTarget.hidden=true;
+canvas.parentElement.append(stockTarget);
+let stockBox=null,stockFrame=null;
+function openStock(id=''){
+  if(!stockFrame){
+    stockFrame=document.createElement('iframe');
+    stockFrame.title='物资管理';
+    stockFrame.src='./inventory.html?place='+encodeURIComponent(id);
+    stockDialog.append(stockFrame);
+  }else stockFrame.contentWindow.postMessage({openStock:id},location.origin==='null'?'*':location.origin);
+  if(!stockDialog.open)stockDialog.showModal();
+}
+document.getElementById('stockOpen').onclick=()=>openStock();
+stockTarget.onclick=()=>openStock(stockBox?.id||stockTarget.dataset.place);
+stockDialog.addEventListener('click',e=>{if(e.target===stockDialog)stockDialog.close();});
+function boxGeometry(o,b){
+  const scale=o.id==='pump-blue-rack'?[o.w/1.2,o.h/2,o.d/.5]:[1,1,1];
+  const [sx,sy,sz]=scale;
+  return {...b,x:b.x*sx,y:b.y*sy,z:b.z*sz,w:b.w*sx,h:b.h*sy,d:b.d*sz};
+}
+function boxHit(o,ray){
+  let nearest=Infinity,box=null;
+  for(const slot of stockMap.slots){
+    if(slot.object!==o.id)continue;
+    const b=boxGeometry(o,slot),[wx,,wz]=localPos(o,b.x,0,b.z),[x,z]=worldToRoom(wx,wz);
+    const t=rayObject({origin:[ray.origin[0],ray.origin[1]-b.y,ray.origin[2]],dir:ray.dir},{...b,x,z,yaw:o.yaw});
+    if(t!==null&&t<nearest){nearest=t;box=slot;}
+  }
+  return box;
+}
+function locateStock(id){
+  const box=stockMap.slots.find(s=>s.id===id);
+  const layer=stockMap.layers.find(l=>l.id===(box?.layer||id));
+  if(!layer)return;
+  if(labLayoutEditing())document.getElementById('uiEditMode').click();
+  if(!window.focusInventoryLayer(layer.object,layer.num)){showToast('架体已隐藏或缺失，请先核对布局');return;}
+  stockBox=box||null;
+  stockTarget.dataset.place=id;
+  stockTarget.textContent=id+' · '+(box?.name||layer.name)+'　查看台账 →';
+  stockTarget.hidden=false;
+  if(box?.id==='P02-L04-B01'){camera.pitch=.28;camera.yaw=Math.PI;}
+  if(document.querySelector('.app.ui-detail-open'))document.getElementById('uiHideDetails').click();
+  canvas.scrollIntoView({block:'nearest'});
+}
+window.addEventListener('message',e=>{
+  if(!stockFrame||e.source!==stockFrame.contentWindow||e.origin!==location.origin)return;
+  if(e.data?.closeStock||e.data?.locate){
+    stockDialog.close();
+    if(e.data.locate)locateStock(e.data.locate);
+  }
+});
+const originalDimensions=drawDimensionOverlay;
+drawDimensionOverlay=function(){
+  originalDimensions();
+  if(!inventoryTarget||inventoryTarget.id!==selectedId||labLayoutEditing()){
+    stockTarget.hidden=true;return;
+  }
+  if(!stockBox){markInventoryLayer();return;}
+  const o=objects.find(o=>o.id===selectedId);
+  if(!o||o.id!==stockBox.object)return;
+  const b=boxGeometry(o,stockBox);
+  const pt=(dx,dy)=>projectOverlayPoint(localPos(o,b.x+dx*b.w/2,b.y+dy*b.h,b.z-b.d/2-.005));
+  const corners=[pt(-1,0),pt(1,0),pt(1,1),pt(-1,1)];
+  if(corners.some(p=>!p))return;
+  const c=measureCtx;c.save();c.setTransform(overlayDpr,0,0,overlayDpr,0,0);
+  c.beginPath();corners.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.closePath();
+  c.fillStyle='#05edc538';c.fill();c.strokeStyle='#083e3c';c.lineWidth=6;c.stroke();c.strokeStyle='#66ffdb';c.lineWidth=3;c.stroke();
+  const x=(corners[2].x+corners[3].x)/2,y=Math.max(35,Math.min(corners[2].y,corners[3].y)-6);
+  c.fillStyle='#034d48';c.fillRect(x-58,y-23,116,24);c.font='bold 13px Segoe UI';c.textAlign='center';c.fillStyle='white';c.fillText(stockBox.id,x,y-6);c.restore();
+};
+window.labStock={open:openStock,locate:locateStock,center(id){
+  const slot=stockMap.slots.find(b=>b.id===id),o=objects.find(x=>x.id===slot?.object);
+  if(!o)return null;
+  const b=boxGeometry(o,slot);
+  return projectOverlayPoint(localPos(o,b.x,b.y+b.h*.5,b.z-b.d*.5));
+}};
+document.addEventListener('DOMContentLoaded',()=>{
+  const panel=document.getElementById('uiBrowsePanel');
+  new MutationObserver(()=>{
+    const id=window.labspaceUI.read().selected?.id;
+    for(const row of panel.querySelectorAll('[data-ui-layer]')){
+      const layer=stockMap.layers.find(l=>l.object===id&&l.num===+row.dataset.uiLayer);
+      if(!layer||row.querySelector('[data-stock]'))continue;
+      const line=document.createElement('div');line.dataset.stock='';line.style='display:flex;gap:4px;flex-wrap:wrap;margin-top:5px';
+      for(const entry of [layer,...stockMap.slots.filter(s=>s.layer===layer.id)]){
+        const el=document.createElement('button');el.type='button';el.className='btn';el.style='font-size:11px;padding:4px 6px;min-height:24px';
+        el.textContent=entry===layer?'层台账':entry.id.slice(-3);el.title=entry.name;
+        el.onclick=()=>{if(entry!==layer)locateStock(entry.id);openStock(entry.id);};line.append(el);
+      }
+      row.lastElementChild.append(line);
+    }
+  }).observe(panel,{childList:true,subtree:true});
+  const id=new URLSearchParams(location.search).get('place');
+  if(id)locateStock(id);
+});
+
 window.labspaceUI=Object.freeze({
   read:readLabUI,
   choose:revealUIObject,

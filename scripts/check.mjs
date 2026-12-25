@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 const root = new URL('../', import.meta.url);
 const read = p => readFile(new URL(p, root), 'utf8');
-const entries = new Set(['.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
+const entries = new Set(['src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
 for (const p of entries) await access(new URL(p, root));
@@ -99,7 +99,7 @@ for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-d
  if (blocked.test(await read(p))) throw new Error('Unscreened reference in public file: '+p);
 }
 const html=await read('index.html');
-const expectedRuntime=['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const expectedRuntime=['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 const seenRuntime=[];
 for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
  if (!m[1].startsWith('./')) throw new Error('Site asset must be relative: '+m[1]);

@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {chromium} from 'playwright';
+import {createServer} from 'node:http';
+import {readFile} from 'node:fs/promises';
+import {once} from 'node:events';
+const srv=createServer(async(req,res)=>{
+  const path=req.url.split('?')[0].replace('/102-labspace/','')||'index.html';
+  if(!/^(index\.html|inventory\.html|(?:assets|src)\/[\w.-]+\.(?:js|css))$/.test(path)){res.writeHead(404).end();return;}
+  res.setHeader('Content-Type',({'js':'text/javascript',html:'text/html',css:'text/css'})[path.split('.').at(-1)]+'; charset=utf-8');
+  res.end(await readFile(new URL('../'+path,import.meta.url)));
+});
+srv.listen(0,'127.0.0.1');await once(srv,'listening');
+const url=process.env.LABSPACE_QA_URL||'http://127.0.0.1:'+srv.address().port+'/102-labspace/';
+const browser=await chromium.launch({channel:'msedge',headless:true});
+try{
+ for(const width of [1440,390]){
+  const p=await browser.newPage({viewport:{width,height:900}});
+  const errors=[];p.on('pageerror',e=>{errors.push(e.message);console.log(e.message);});
+  p.setDefaultTimeout(5500);
+  await p.goto(url);await p.locator('#uiBoot').waitFor({state:'hidden',timeout:30000});
+  const slots=await p.evaluate(()=>inventoryMap.slots.map(b=>b.id));
+  assert.equal(new Set(slots).size,49);
+  const f=p.frameLocator('#stockWindow iframe');
+  const click=a=>f.locator('[data-a="'+a+'"]').first().click();
+  const fill=(name,s)=>f.locator('[name="'+name+'"]').fill(s);
+  const submit=async()=>{await f.locator('#change footer .primary').click();await f.locator('#modal').waitFor({state:'hidden'});};
+  await p.click('#stockOpen');await f.locator('.racks').waitFor();
+  assert(await p.locator('#stockOpen').evaluate(b=>b.getBoundingClientRect().right<=innerWidth));
+  await click('back');
+  let last='';
+  const tests=width===1440?slots:['R01-L04-B03','R02-L04-B01','P02-L02-B02'];
+  for(const id of tests){
+    if(id.slice(0,3)!==last){await p.evaluate(id=>labStock.locate(id),id);last=id.slice(0,3);await p.waitForTimeout(350);}
+    const pt=await p.evaluate(id=>labStock.center(id),id);
+    const rect=await p.locator('#scene').boundingBox();
+    await p.mouse.click(rect.x+pt.x,rect.y+pt.y);
+    try{await f.locator('.location .chosen[data-id="'+id+'"]').waitFor({state:'visible',timeout:3000});}
+    catch(e){console.log('FAILED',id,pt,await p.locator('#stockTarget').textContent());throw e;}
+    await click('back');
+  }
+  console.log('PASS pick',width,tests.length);
+  await p.evaluate(()=>labStock.open('R01-L04-B03'));
+  await click('box');await fill('box','BOX-01');await fill('name','测试箱');
+  assert.equal(await f.locator('[name=slot]').inputValue(),'R01-L04-B03');
+  await submit();await click('create');await fill('code','TEST-01');await fill('name','测试件');await fill('category','测试');
+  assert.equal(await f.locator('[name=place]').inputValue(),'BOX-01');await submit();
+  await f.locator('#results [data-a=locate]').first().click();
+  assert.match(await p.locator('#stockTarget').textContent(),/R01-L04-B03/);
+  await p.click('#stockTarget');await click('borrow');await fill('borrower','QA');await fill('purpose','QA');await fill('due','2099-01-01');await submit();
+  await f.locator('[data-id=arrows]').click();await click('return');await submit();
+  await click('back');await p.reload();await p.waitForFunction(()=>window.labStock);
+  await p.evaluate(()=>labStock.open('R01-L04-B03'));await f.locator('#results [data-a=borrow]').waitFor();
+  assert.deepEqual(errors,[]);console.log('PASS bind, create, locate, loan, return, reload',width);
+  await p.close();
+ }
+}finally{await browser.close();srv.close();}
