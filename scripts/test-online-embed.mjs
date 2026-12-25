@@ -42,6 +42,27 @@ async function newView(width){
 async function state(v){return v.f.evaluate(async()=>await(await fetch('/api/state')).json())}
 async function version(v,num){await v.f.waitForFunction(n=>document.querySelector('#version').textContent==='云端版本 '+n,num,{timeout:30000})}
 async function openPlace(v,id){await v.p.evaluate(id=>labStock.open(id),id);await v.frame.locator('#placeFocusText').waitFor();await v.f.waitForFunction(x=>document.querySelector('#placeFocusText').textContent.includes(x),id,{timeout:wait});}
+async function checkOverview(v){
+ await v.dialog.waitFor({state:'hidden'});
+ await v.p.waitForFunction(()=>!document.querySelector('#stockWindow').open&&document.querySelector('#stockTarget').hidden&&document.querySelector('#zoneFocusStatus').textContent.includes('未启用分区聚焦')&&document.querySelector('[data-view="door"]').classList.contains('active')&&!window.labspaceStatus().selected);
+ assert.equal(await v.p.locator('.object-meta').filter({hasText:'分区外暂时隐藏'}).count(),0);
+}
+async function checkExit(v){
+ // The explicit locate action retains a real highlighted position, and normal exits restore every zone.
+ await openPlace(v,loc);
+ await v.frame.locator('#locatePlace').click();
+ await v.dialog.waitFor({state:'hidden'});await v.p.locator('#stockTarget').waitFor({state:'visible'});
+ assert((await v.p.locator('#stockTarget').textContent()).includes(loc));
+ await openPlace(v,loc);await v.frame.locator('#back3d').click();await checkOverview(v);
+ await v.p.evaluate(id=>{labStock.locate(id);labStock.open(id);},loc);
+ await v.frame.locator('#placeFocusText').waitFor();await v.frame.locator('#search').focus();await v.p.keyboard.press('Escape');await checkOverview(v);
+ await v.p.evaluate(id=>{labStock.locate(id);labStock.open(id);},'P02-L04-B01');
+ await v.frame.locator('#placeFocusText').waitFor();
+ // Native dialog close path also restores overview (including mobile/browser close).
+ await v.p.evaluate(()=>document.querySelector('#stockWindow').close());await checkOverview(v);
+ await v.p.evaluate(()=>{labStock.locate('P01-L01');labStock.open('P01-L01');});
+ if(v.p.viewportSize().width>640){await v.p.mouse.click(1,1);await checkOverview(v);}else{await v.frame.locator('#back3d').click();await checkOverview(v);}
+}
 async function create(v,code){
  await v.frame.locator('#create').click();const f=v.frame.locator('#edit');
  assert.equal(await f.locator('[name=place]').inputValue(),loc);
@@ -76,7 +97,9 @@ try{
  }else{
   assert(first.items.every(i=>!('owner'in i||'alias'in i))&&!('orders'in first||'users'in first));assert(first.initialized);
   await openPlace(A,loc);await A.frame.locator('#back3d').click();await A.dialog.waitFor({state:'hidden'});await A.p.evaluate(()=>labStock.open(''));await A.frame.locator('#connection').waitFor();assert(await A.dialog.evaluate(d=>d.open));assert.equal(A.ctx.pages().length,1);
+  await A.frame.locator('#back3d').click();await checkOverview(A);await checkExit(A);await checkExit(B);
   console.log('PASS actual live shared data, no real write, original popup open/close/reopen and box filtering');
+  console.log('PASS ordinary exits, Escape, native close, backdrop, mobile and explicit 3D localization; all-zone overview restored');
  }
  assert.deepEqual(A.errs,[]);assert.deepEqual(B.errs,[]);
  await A.ctx.close();await B.ctx.close();

@@ -4631,7 +4631,7 @@ const stockDialog=document.getElementById('stockWindow');
 const stockTarget=document.createElement('button');
 stockTarget.id='stockTarget';stockTarget.type='button';stockTarget.hidden=true;
 canvas.parentElement.append(stockTarget);
-let stockBox=null,stockFrame=null,pendingStockPlace='';
+let stockBox=null,stockFrame=null,pendingStockPlace='',stockCloseLocation='';
 const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
 const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
 function sendStockPlace(){
@@ -4653,6 +4653,19 @@ function openStock(id=''){
 document.getElementById('stockOpen').onclick=()=>openStock();
 stockTarget.onclick=()=>openStock(stockBox?.id||stockTarget.dataset.place);
 stockDialog.addEventListener('click',e=>{if(e.target===stockDialog)stockDialog.close();});
+function stockOverview(){
+  if(walkMode)exitWalkthrough();
+  inventoryTarget=null;stockBox=null;stockTarget.hidden=true;stockTarget.dataset.place='';
+  pendingStockPlace='';uiMeasuredObjectId=null;
+  clearZoneFocus(false,false);
+  selectObject(null);
+  document.querySelector('[data-view="door"]').click();
+  if(document.querySelector('.app.ui-detail-open'))document.getElementById('uiHideDetails').click();
+}
+stockDialog.addEventListener('close',()=>{
+  const id=stockCloseLocation;stockCloseLocation='';
+  if(id)locateStock(id);else stockOverview();
+});
 function boxGeometry(o,b){
   const scale=o.id==='pump-blue-rack'?[o.w/1.2,o.h/2,o.d/.5]:[1,1,1];
   const [sx,sy,sz]=scale;
@@ -4689,9 +4702,10 @@ window.addEventListener('message',e=>{
     if(e.data?.type==='labspace:stock-ready'){sendStockPlace();return;}
     if(e.data?.type!=='labspace:stock-close')return;
   }else if(e.origin!==location.origin||!e.data?.closeStock&&!e.data?.locate)return;
+  if(!stockDialog.open)return;
   const id=e.data?.locate;
+  stockCloseLocation=typeof id==='string'&&(stockMap.slots.some(x=>x.id===id)||stockMap.layers.some(x=>x.id===id))?id:'';
   stockDialog.close();
-  if(typeof id==='string'&&(stockMap.slots.some(x=>x.id===id)||stockMap.layers.some(x=>x.id===id)))locateStock(id);
 });
 const originalDimensions=drawDimensionOverlay;
 drawDimensionOverlay=function(){

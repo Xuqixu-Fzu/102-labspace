@@ -27,16 +27,17 @@ try{
   await p.click('#stockOpen');await f.locator('.racks').waitFor();
   assert(await p.locator('#stockOpen').evaluate(b=>b.getBoundingClientRect().right<=innerWidth));
   await click('back');
-  let last='';
+  const overview=()=>p.waitForFunction(()=>!document.querySelector('#stockWindow').open&&document.querySelector('#stockTarget').hidden&&document.querySelector('[data-view="door"]').classList.contains('active')&&!labspaceStatus().selected);
+  await overview();
   const tests=width===1440?slots:['R01-L04-B03','R02-L04-B01','P02-L02-B02'];
   for(const id of tests){
-    if(id.slice(0,3)!==last){await p.evaluate(id=>labStock.locate(id),id);last=id.slice(0,3);await p.waitForTimeout(350);}
+    await p.evaluate(id=>labStock.locate(id),id);await p.waitForTimeout(350);
     const pt=await p.evaluate(id=>labStock.center(id),id);
     const rect=await p.locator('#scene').boundingBox();
     await p.mouse.click(rect.x+pt.x,rect.y+pt.y);
     try{await f.locator('.location .chosen[data-id="'+id+'"]').waitFor({state:'visible',timeout:3000});}
     catch(e){console.log('FAILED',id,pt,await p.locator('#stockTarget').textContent());throw e;}
-    await click('back');
+    await click('back');await overview();
   }
   console.log('PASS pick',width,tests.length);
   await p.evaluate(()=>labStock.open('R01-L04-B03'));
