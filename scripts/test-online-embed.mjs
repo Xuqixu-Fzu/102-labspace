@@ -77,7 +77,7 @@ async function checkExit(v){
  const beforeCancel=await v.p.evaluate(()=>labStock.viewState());
  await v.p.locator('#stockCancel').click();await v.p.locator('#stockActions').waitFor({state:'hidden'});
  const afterCancel=await v.p.evaluate(()=>labStock.viewState());
- assert.deepEqual(afterCancel.camera,beforeCancel.camera);assert.equal(afterCancel.viewMode,beforeCancel.viewMode);assert.equal(afterCancel.zone,beforeCancel.zone);
+ assert.deepEqual(afterCancel.camera,beforeCancel.camera);assert.equal(afterCancel.viewMode,beforeCancel.viewMode);assert(beforeCancel.zone);assert.equal(afterCancel.zone,null);assert(await v.p.locator('#clearZoneFocus').isDisabled());assert.equal(await v.p.locator('.object-meta').filter({hasText:'分区外暂时隐藏'}).count(),0);
  assert.equal(afterCancel.inventoryTarget,null);assert.equal(afterCancel.boxId,'');assert.equal(afterCancel.place,'');assert.equal(afterCancel.selectedId,null);assert.equal(await v.dialog.evaluate(d=>d.open),false);
 }
 async function create(v){

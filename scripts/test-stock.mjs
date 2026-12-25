@@ -57,11 +57,10 @@ try{
   const saved=await p.evaluate(()=>labStock.viewState());
   await p.locator('#stockCancel').click();await p.locator('#stockActions').waitFor({state:'hidden'});
   const cancelled=await p.evaluate(()=>labStock.viewState());
-  assert.deepEqual(cancelled.camera,saved.camera);assert.equal(cancelled.viewMode,saved.viewMode);assert.equal(cancelled.zone,saved.zone);
+  assert.deepEqual(cancelled.camera,saved.camera);assert.equal(cancelled.viewMode,saved.viewMode);assert(saved.zone);assert.equal(cancelled.zone,null);
   assert.equal(cancelled.inventoryTarget,null);assert.equal(cancelled.boxId,'');assert.equal(cancelled.place,'');assert.equal(cancelled.selectedId,null);
   assert.equal(await p.locator('#stockWindow').evaluate(d=>d.open),false);
-  // The separate zone reset remains an explicit action.
-  await p.locator('#clearZoneFocus').click();await overview();
+  assert(await p.locator('#clearZoneFocus').isDisabled());assert.equal(await p.locator('.object-meta').filter({hasText:'分区外暂时隐藏'}).count(),0);await overview();
   console.log('PASS real box/worktop pick, opt-in dialog, exact view retention and cancel',width,tests.length);
   await p.evaluate(()=>labStock.open('R01-L04-B03'));
   await click('box');await fill('box','BOX-01');await fill('name','测试箱');
