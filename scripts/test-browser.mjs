@@ -52,6 +52,30 @@ try {
  assert.equal(await page.locator('img').count(),0);
  await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
+ // Test the real wheel input through the shared orbit camera used by both renderers.
+ await page.evaluate(()=>{
+   const bridge=window.__LABSPACE_THREE_BRIDGE__,render=bridge.renderFrame;
+   bridge.renderFrame=function(state){
+     window.__qaZoomCamera={position:[...state.position],target:[...state.target],near:state.near,far:state.far,fov:state.fov,
+       distance:Math.hypot(...state.position.map((v,i)=>v-state.target[i]))};
+     return render.call(this,state);
+   };
+ });
+ const zoomWait=async d=>page.waitForFunction(d=>Math.abs(window.__qaZoomCamera?.distance-d)<1e-7,d);
+ const wheel=async delta=>{
+   const box=await page.locator('#scene').boundingBox();
+   assert(box);await page.mouse.move(box.x+box.width*.55,box.y+box.height*.45);
+   await page.mouse.wheel(0,delta);
+ };
+ await page.locator('[data-view="door"]').click();await zoomWait(13.2);
+ await wheel(-120);await zoomWait(13.2*Math.exp(-.12));
+ await wheel(-5000);await zoomWait(.8);
+ await wheel(-5000);await zoomWait(.8);
+ await wheel(5000);await zoomWait(35);
+ await wheel(5000);await zoomWait(35);
+ for(const [view,distance] of [['3d',14.2],['top',14.8],['front',14.8],['door',13.2]]){
+   await page.locator('[data-view="'+view+'"]').click();await zoomWait(distance);
+ }
  const labelState=async()=>page.locator('#inspector [data-layer-field="purpose"]').evaluateAll(e=>e.map(x=>x.value));
  assert.equal(await page.locator('body').getAttribute('data-lab-ui-mode'),'browse');
  const lookup=page.locator('#uiObjectSearch');
@@ -91,8 +115,14 @@ try {
  await page.locator('#realisticToggle').click();
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'false');
  assert.deepEqual(await labelState(),purposes);
+ await page.keyboard.press('Escape');
+ await wheel(-5000);
+ await openPanel(page,'#uiDisplayMenu');
  await page.locator('#realisticToggle').click();
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
+ await zoomWait(.8);
+ await page.keyboard.press('Escape');
+ await page.locator('[data-view="door"]').click();await zoomWait(13.2);
  const gl=await page.locator('#scene').evaluate(c=>({w:c.width,h:c.height,error:c.getContext('webgl').getError()}));
  assert(gl.w>300&&gl.h>300&&gl.error===0);
  await page.keyboard.press('Escape');
@@ -130,9 +160,17 @@ try {
  exported.room.w=8.5;
  await page.locator('#fileInput').setInputFiles({name:'layout-roundtrip.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(exported))});
  await page.waitForFunction(()=>document.querySelector('#roomSizeChip').textContent.includes('8.50'));
+ // First-person movement keeps its original FOV/near range and ignores wheel zoom.
+ await page.locator('[data-view="door"]').click();await zoomWait(13.2);
+ await wheel(-5000);await zoomWait(.8);
  await page.locator('#walkthroughBtn').click();
  await page.locator('#walkStartBtn').click();
  await page.waitForFunction(()=>labspaceStatus().walk);
+ await page.waitForFunction(()=>window.__qaZoomCamera?.fov===75);
+ const firstPersonBefore=await page.evaluate(()=>window.__qaZoomCamera);
+ await page.mouse.wheel(0,-5000);await page.waitForTimeout(180);
+ const firstPersonAfter=await page.evaluate(()=>window.__qaZoomCamera);
+ assert.deepEqual(firstPersonAfter,firstPersonBefore);assert.equal(firstPersonAfter.near,.045);
  const locked=await page.evaluate(()=>Boolean(document.pointerLockElement));
  if(locked){
   await page.keyboard.press('Escape');
@@ -140,6 +178,7 @@ try {
  }
  await page.locator('#walkExitBtn').click();
  assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
+ await zoomWait(.8);await page.locator('[data-view="door"]').click();await zoomWait(13.2);
  // Migrate a browser-saved prior rack layout without dropping a custom edit or object.
  const migration=await browser.newContext({viewport:{width:1000,height:800},offline:true});
  const migrated=await migration.newPage();
@@ -191,7 +230,7 @@ try {
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
- const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true};
+ const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {

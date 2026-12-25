@@ -4325,7 +4325,7 @@ canvas.addEventListener("pointerup",finishPointerInteraction);
 canvas.addEventListener("pointercancel",cancelPointerInteraction);
 canvas.addEventListener("wheel",e=>{
   if(walkMode){e.preventDefault();return;}
-  e.preventDefault();camera.distance=Math.max(5,Math.min(35,camera.distance*Math.exp(e.deltaY*.001)));
+  e.preventDefault();camera.distance=Math.max(.8,Math.min(35,camera.distance*Math.exp(e.deltaY*.001)));
 },{passive:false});
 function syncInspectorPosition(){
   if(!selectedId)return;
