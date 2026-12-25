@@ -30,3 +30,8 @@
 !src/stock-store.js
 !src/boxes.js
 !scripts/test-stock.mjs
+!src/stock-domain.js
+!src/qr-code.js
+!src/stock-labels.js
+!assets/QR-LICENSE.txt
+!scripts/test-labels.mjs

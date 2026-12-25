@@ -27,6 +27,11 @@ const categories=['液压元件','仪器与传感器','工具','接头与紧固�
 const names={grid:'库位总览',box:'物资台账',arrows:'借还与领用',history:'操作流水',user:'同步与备份'};
 let S,tab='grid',q='',category='',mode='',filter='',position='',toastTimer;
 const admin=()=>S.me.admin;
+const labels=new Set(), archived=stockStore.domain.archived;
+let qrNotice='', activeLabelCodes=[];
+const sharedHref=code=>'http://127.0.0.1:10281/inventory.html'+(code?'?book=shared&item='+encodeURIComponent(code):'');
+const sharedLink=code=>'<a class="shared-entry" target="_blank" rel="noopener noreferrer" href="'+esc(sharedHref(code))+'">打开免令牌共享台账 ↗</a>';
+
 const user=id=>S.users.find(x=>x.id===id)?.name||'—';
 const place=id=>S.places.find(x=>x.id===id);
 const layer=id=>S.layers.find(l=>l.id===place(id)?.layer);
@@ -35,7 +40,7 @@ const away=b=>S.away.find(x=>x.code===b.code&&x.place===b.place)?.qty||0;
 const full=id=>place(id)?.slot===id||place(id)?.layer===id?id:(place(id)?.slot||place(id)?.layer)+' / '+id;
 const where=id=>full(id)+' · '+(place(id)?.layer===id?layer(id)?.rack:place(id)?.name);
 const balance=(c,p)=>S.balances.find(x=>x.code===c&&x.place===p);
-const rowsAt=id=>S.balances.filter(x=>x.place===id||place(x.place).layer===id);
+const rowsAt=(id,all=false)=>S.balances.filter(x=>(all||!archived(item(x.code)))&&(x.place===id||place(x.place).layer===id));
 const when=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/o型圈/g,'o形圈').replace(/\s/g,'');
 const request=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -49,28 +54,34 @@ function reset(next){
 }
 async function load(deep=false){
   S=await api('/state');
+  for(const code of labels)if(!item(code)||archived(item(code)))labels.delete(code);
   if(position&&place(position))position=bound(position);
+  let qrItem=null;
   if(deep){
-    const params=new URLSearchParams(location.search);
-    if(place(params.get('place'))){tab='box';position=bound(params.get('place'));}
-    if(item(params.get('item'))){tab='box';q=params.get('item');}
+    const params=new URLSearchParams(location.search), c=params.get('item'),book=params.get('book');
+    if(c&&/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(c)){
+      if(book==='shared'&&!S.shared)qrNotice='共享物资编号 '+esc(c)+' · 请在授权电脑上打开共享台账查询。 '+sharedLink(c);
+      else if(book==='draft'&&S.shared)qrNotice='此标签属于本地草稿，请在原设备查看。';
+      else if(item(c)){qrItem=item(c);tab='box';q=c;if(archived(qrItem))filter='archived';}
+      else qrNotice='当前台账未找到此物资编号 '+esc(c);
+    }else if(place(params.get('place'))){tab='box';position=bound(params.get('place'));}
   }
   render();
-  if(deep&&item(new URLSearchParams(location.search).get('item')))detail(q);
+  if(qrItem)detail(qrItem.code);
 }
 const empty=s=>`<div class="empty">${esc(s)}</div>`;
 const openLoans=()=>S.orders.filter(x=>x.due&&x.leftQty);
 const overdue=()=>openLoans().filter(x=>x.due<S.today);
 function render(){
-  root.innerHTML=`<div id="modeBar"><span>${S.shared?"GitHub 私有共享台账":"当前浏览器台账 · 未共享"}</span><div class="tools">${btn("cloud",S.shared?"断开共享":"连接共享台账")}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
+  root.innerHTML=`<div id="modeBar"><span>${S.shared?'GitHub 私有共享台账 · 本机授权':'当前设备本地草稿 · 未同步'}</span><div class="tools">${S.shared?'':sharedLink('')}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
     ${btn('back','返回三维总平台','','scene','scene')}</nav>
     <main><header><div><div class="eyebrow">102 试验室　/　物资管理</div><h1>${names[tab]}</h1></div>
     <div class="tools">${btn('refresh','刷新','','','refresh')}${admin()?btn('create','新增物资','','primary','plus'):''}</div></header>
     <section id="content"></section></main></div>`;
-  $('#content').innerHTML=({grid:overview,box:stock,arrows:orders,history:events,user:accounts})[tab]();
+  $('#content').innerHTML=(qrNotice?'<article class="qr-notice">'+qrNotice+'</article>':'')+({grid:overview,box:stock,arrows:orders,history:events,user:accounts})[tab]();
 }
 function overview(){
-  const stats=admin()?[['物资档案',S.items.length,'all'],[admin()?'未结借单':'我的借单',openLoans().length,'open'],['已逾期',overdue().length,'late'],['待检库位记录',S.balances.filter(x=>x.hold).length,'hold']]:[['物资档案',S.items.length,'all'],['层位',S.layers.length,'all']];
+  const stats=admin()?[['物资档案',S.items.filter(i=>!archived(i)).length,'all'],[admin()?'未结借单':'我的借单',openLoans().length,'open'],['已逾期',overdue().length,'late'],['待检库位记录',S.balances.filter(x=>x.hold).length,'hold']]:[['物资档案',S.items.filter(i=>!archived(i)).length,'all'],['层位',S.layers.length,'all']];
   return `<div class="stats">${stats.map(([label,value,key])=>`<button data-a="stat" data-id="${key}"><span>${label}</span><b>${value}</b>${ico(({all:'box',open:'arrows',late:'history',hold:'rack'})[key])}</button>`).join('')}</div>
     <div class="sectiontitle"><div><h2>置物区与泵站区</h2><small>选择层位查看台账 · 层号自下而上</small></div>
     <form id="quick" class="search">${ico('search')}<input type="search" name="q" placeholder="名称、规格、编号或箱号" aria-label="全局搜索"><button class="primary">查找</button></form></div>
@@ -96,27 +107,38 @@ function stock(){
     <div class="tools">${[place(l.id),...boxes].map(p=>btn('at',p===place(l.id)?'本层全部':p.id+' '+p.name,p.id,p.id===position?'chosen':'')).join('')}
     ${admin()?btn('box','建箱','','','plus')+(S.boxes.some(b=>b.id===position)?btn('moveBox','整箱移位'):''):''}</div></article>`:''}
     <div class="line"><h3>库存明细</h3><div class="tools">${admin()?btn('batch','批量建档')+btn('export','导出 CSV','stock','','down'):''}</div></div>
-    ${searchbar(selectFilter('position','全部库位',placeOpts(),position)+selectFilter('category','全部分类',[...new Set(S.items.map(i=>i.category))],category)+selectFilter('mode','管理方式',modes,mode)+selectFilter('filter','全部状态',[['ready','可用'],['away','借出'],['hold','待检']],filter))}
+    ${searchbar(selectFilter('position','全部库位',placeOpts(),position)+selectFilter('category','全部分类',[...new Set(S.items.map(i=>i.category))],category)+selectFilter('mode','管理方式',modes,mode)+selectFilter('filter','全部状态',[['ready','可用'],['away','借出'],['hold','待检'],['archived','已归档']],filter))}
     <div id="results">${stockList()}</div>`;
 }
 function stockRows(){
-  return (position?rowsAt(position):S.balances).filter(b=>{
+  return (position?rowsAt(position,true):S.balances).filter(b=>{
     const i=item(b.code);
-    return (!category||i.category===category)&&(!mode||i.mode===mode)&&
-      (!filter||(filter==='away'?away(b):b[filter])>0)&&norm([...Object.values(i),where(b.place),layer(b.place).rack].join(' ')).includes(norm(q));
+    return (filter==='archived'?archived(i):!archived(i))&&(!category||i.category===category)&&(!mode||i.mode===mode)&&
+      (!filter||filter==='archived'||(filter==='away'?away(b):b[filter])>0)&&norm([...Object.values(i),where(b.place),layer(b.place).rack].join(' ')).includes(norm(q));
   });
 }
 const table=(headers,rows)=>`<div class="table"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((s,j)=>`<td data-label="${headers[j]}">${s}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+function labelTools(){
+  return `<div class="stock-label-tools"><span id="labelCount">已选 ${labels.size} 个物资</span><div class="tools">${btn('selectFiltered','选择当前结果')}${btn('clearLabels','清空选择')}${btn('labels','批量 PDF 标签','','primary','qr')}</div></div>`;
+}
 function stockList(){
   const list=stockRows();
-  if(!list.length)return empty(S.items.length?'没有符合条件的物资':'尚未建档。请核对实物和库位，点击新增物资。');
-  return table(['名称 / 编号','规格与分类','库位','可用','借出','待检','操作'],list.map(b=>{
-    const i=item(b.code),id=i.code+'|'+b.place;
-    return [btn('detail',i.name,id,'text')+`<small>${i.code} · ${i.mode}</small>`,esc(i.spec||'—')+`<small>${esc(i.category)}</small>`,
+  if(!list.length)return labelTools()+empty('没有符合条件的物资');
+  return labelTools()+table(['选择','名称 / 编号','规格与分类','库位','可用','借出','待检','操作'],list.map(b=>{
+    const i=item(b.code),id=i.code+'|'+b.place,old=archived(i);
+    return [old?'—':`<input type="checkbox" aria-label="选择 ${esc(i.code)}" data-label-code="${esc(i.code)}" ${labels.has(i.code)?'checked':''}>`,btn('detail',i.name,id,'text')+`<small>${esc(i.code)} · ${esc(i.mode)}${old?' · 已归档':''}</small>`,esc(i.spec||'—')+`<small>${esc(i.category)}</small>`,
       btn('at',full(b.place),b.place,'text')+'<br>'+link(b.place),pill(b.ready+' '+i.unit,b.ready?'':'gray'),away(b),b.hold?pill(b.hold,'warn'):0,
-      `<div class="tools">${admin()&&b.ready?btn(i.mode===modes[2]?'issue':'borrow',i.mode===modes[2]?'领用':'借出',id,'chosen'):''}${btn('detail','详情',id)}</div>`];
+      `<div class="tools">${!old&&admin()&&b.ready?btn(i.mode===modes[2]?'issue':'borrow',i.mode===modes[2]?'领用':'借出',id,'chosen'):''}${btn('detail','详情',id)}${!old?btn('label','二维码',i.code,'','qr'):''}${admin()?(old?btn('unarchive','恢复',i.code):btn(stockStore.domain.archiveInfo(S,i.code).undo?'undoCreate':'archive','删除',i.code,'danger')):''}</div>`];
   }));
 }
+function labelRecords(){return activeLabelCodes.map(item).filter(i=>i&&!archived(i)).map(i=>StockLabels.record(i,S.shared?'shared':'draft'));}
+function labelModal(codes){
+  activeLabelCodes=[...new Set(codes)].filter(c=>item(c)&&!archived(item(c)));
+  if(!activeLabelCodes.length)throw Error('请选择有效物资');
+  const records=labelRecords();
+  show('批量 PDF 标签',`<p>A4 · 每页18张 · 固定物资编号 · 扫码进入对应台账</p><label>每个物资份数 <input id="labelCopies" type="number" min="1" max="20" value="1"></label><div class="tools">${btn('printLabels','打印 / 另存为 PDF','','primary','qr')}</div><div id="labelPreview" class="stock-label-preview">${StockLabels.sheets(records)}</div>`);
+}
+
 function orders(){
   return `<div class="line"><h3>${admin()?'全员记录':'我的记录'}</h3>${admin()?btn('export','导出 CSV','orders','','down'):''}</div>${searchbar(selectFilter('filter','全部单据',[['open','未归还'],['late','逾期'],['issued','消耗领用'],['closed','已结清']],filter))}<div id="results">${orderList()}</div>`;
 }
@@ -129,7 +151,7 @@ function orderList(list=filteredOrders()){
     return [esc(i.name)+`<small>#${o.id} · ${i.code}</small>`,esc(user(o.user))+`<small>${esc(o.purpose)}</small>`,when(o.at),full(o.place),
       o.qty+' '+esc(i.unit)+`<small>${o.due?'未还':'可退'} ${o.leftQty}</small>`,
       pill(!o.leftQty?'已结清':!o.due?'已领用':late?'逾期':'借用中',late?'warn':'')+`<small>${o.due}</small>`,
-      o.leftQty?btn('return',o.due?'归还':'退料',o.id,'chosen'):'—'];
+      o.leftQty&&!archived(i)?btn('return',o.due?'归还':'退料',o.id,'chosen'):'—'];
   }));
 }
 function events(){
@@ -140,8 +162,9 @@ function eventList(list){
   return list.length?table(['时间','操作','物资','数量','来源 → 目标','经办人','备注'],list.map(e=>[when(e.at),pill(e.action),esc(item(e.code)?.name)+`<small>${esc(e.code)} ${e.ref?'#'+e.ref:''}</small>`,e.code?e.qty:'—',esc([e.source,e.target].filter(Boolean).join(' → ')),esc(user(e.actor)),esc(e.note)])):empty('暂无操作流水');
 }
 function accounts(){
-  return '<article><h3>台账与备份</h3><p>连接后以私有仓库为准，浏览器台账不会自动上传或合并。共享写入保留 Git 历史。切换设备或刷新页面后需重新授权。</p><div class="tools">'+btn('cloud',S.shared?'断开共享':'连接共享台账')+btn('backup','导出 JSON 备份')+(!S.shared?'<label>恢复到空白浏览器台账<input id="restore" type="file" accept=".json"></label>':'')+'</div></article>';
+  return '<article><h3>台账与备份</h3><p>'+(S.shared?'本机授权服务直接同步 GitHub 私有台账，提交保留版本历史。':'此页面的草稿仅保存在当前浏览器。共享编辑请从已配置服务的授权电脑进入，无需输入任何令牌。')+'</p><div class="tools">'+(S.shared?'':sharedLink(''))+btn('backup','导出 JSON 备份')+(!S.shared?'<label>恢复到空白浏览器台账<input id="restore" type="file" accept=".json"></label>':'')+'</div></article>';
 }
+
 let pending;
 function show(title,body,action='',base={},label='确认提交'){
   pending={...base,action,request:request()};
@@ -150,26 +173,35 @@ function show(title,body,action='',base={},label='确认提交'){
   modal.scrollTop=0;
 }
 function detail(id){
-  const [code,p]=id.split('|'),i=item(code);
+  const [code,p]=id.split('|'),i=item(code);if(!i)throw Error('物资不存在');const old=archived(i),info=stockStore.domain.archiveInfo(S,code);
   const entries=S.balances.filter(b=>b.code===code).sort((a,b)=>(b.place===p)-(a.place===p));
   show(i.name,`<div class="line"><span class="mono">${code}</span>${pill(i.mode)}</div>
     <p>${esc(i.category)}　/　${esc(i.spec||'未填规格')}<br>归属　${esc(i.owner||'未填写')}　　别名　${esc(i.alias||'—')}</p>
-    <div class="tools">${admin()?btn('edit','编辑档案',code):''}</div>
+    <div class="tools">${admin()?(old?btn('unarchive','恢复物资',code,'chosen'):btn('edit','编辑档案',code)+btn(info.undo?'undoCreate':'archive','删除 / 归档',code,'danger')):''}</div>${old?'<p>已归档：'+esc(i.archiveReason)+'</p>':`<div class="item-qr-inline">${StockQr.svg(StockLabels.record(i,S.shared?'shared':'draft').url)}<div>${btn('label','打印此标签',code,'','qr')}${btn('selectLabel','加入批量打印',code)}</div></div>`}<div class="tools"></div>
     ${entries.map(b=>{
       const key=i.code+'|'+b.place;
-      const acts=admin()&&b.ready?(i.mode===modes[2]?['issue']:['borrow']):[];
-      if(admin())acts.push(...(i.mode!==modes[0]?['add']:[]),'count',...(b.ready?['move','inspect']:[]),...(b.hold?['release','scrap']:[]));
+      const acts=admin()&&!old&&b.ready?(i.mode===modes[2]?['issue']:['borrow']):[];
+      if(admin()&&!old)acts.push(...(i.mode!==modes[0]?['add']:[]),'count',...(b.ready?['move','inspect']:[]),...(b.hold?['release','scrap']:[]));
       return `<section class="part"><div class="line"><b>${esc(where(b.place))}</b>${link(b.place)}</div>
         <p>可用 ${b.ready} ${esc(i.unit)}　 /　借出 ${away(b)}　 /　待检 ${b.hold}</p>
         <div class="tools">${acts.map(a=>btn(a,actions[a],key,['issue','borrow'].includes(a)?'primary':'')).join('')}</div></section>`;
     }).join('')}
-    ${S.orders.filter(o=>o.code===code&&o.leftQty).map(o=>`<div class="line part"><div>${esc(user(o.user))} · ${esc(o.purpose)}<small>#${o.id}　${o.due?'到期 '+o.due:'领用'}　剩余 ${o.leftQty}</small></div>${btn('return',o.due?'归还':'退料',o.id)}</div>`).join('')}`);
+    ${S.orders.filter(o=>o.code===code&&o.leftQty&&!old).map(o=>`<div class="line part"><div>${esc(user(o.user))} · ${esc(o.purpose)}<small>#${o.id}　${o.due?'到期 '+o.due:'领用'}　剩余 ${o.leftQty}</small></div>${btn('return',o.due?'归还':'退料',o.id)}</div>`).join('')}`);
 }
 const actions={add:'补货',issue:'领用',borrow:'借出',move:'移位',inspect:'送检',release:'验收合格',scrap:'报废',count:'盘点',return:'归还'};
 const quantity=(v=1,min=1,max=1e8,label='数量')=>field(label,'qty',v,`required min="${min}" max="${max}" step="1"`,'number');
 const note=(label='原因或备注',required=true)=>field(label,'note','',(required?'required ':'')+'maxlength="120"');
 const layers=()=>S.layers.map(l=>[l.id,where(l.id)]);
 function edit(a,id){
+  if(['archive','undoCreate','unarchive'].includes(a)){
+    const i=item(id),info=stockStore.domain.archiveInfo(S,id);
+    if(a==='archive'&&!info.canArchive)throw Error('请先处理库存 '+info.ready+'、待检 '+info.hold+'、未归还 '+info.outstanding+' 后再删除/归档');
+    if(a==='undoCreate'&&!info.undo)throw Error('此物资已经有后续记录，请按库存处理后归档');
+    const title=a==='unarchive'?'恢复物资':a==='undoCreate'?'删除误建物资':'删除 / 归档';
+    const msg=a==='unarchive'?'恢复档案，库存按现有记录保留。':a==='undoCreate'?'撤销初始录入库存 '+info.ready+'，归档编号，保留操作流水。':'归档该档案并保留历史编号和业务流水。';
+    show(title,'<p class="wide">'+esc(i.name)+' · '+esc(id)+'<br>'+esc(msg)+'</p>'+note('操作原因（必填）'),a,{code:id},title);
+    return;
+  }
   if(a==='box'||a==='moveBox'){
     const target=layer(position).id;
     const opts=slotsFor(target);
@@ -232,7 +264,7 @@ function preview(){
   $('#change footer .primary').textContent='确认导入 '+result.length+' 行';
 }
 function slotsFor(id){
-  const choices=S.places.filter(p=>p.id===p.slot&&p.layer===id&&!rowsAt(p.id).length&&bound(p.id)===p.id);
+  const choices=S.places.filter(p=>p.id===p.slot&&p.layer===id&&!rowsAt(p.id,true).length&&bound(p.id)===p.id);
   return [...choices.map(p=>[p.id,p.id+' '+p.name]),['none','只登记层位（无对应箱体）']];
 }
 function back(locate){
@@ -265,18 +297,13 @@ document.addEventListener('submit',async e=>{
   if(button.disabled)return;
   button.disabled=true;err.textContent='';
   try{
-    if(pending.action==='cloud'){
-      await stockStore.connect(d.key.trim());f.reset();modal.close();
-      const p=place(position)?.slot||position;
-      reset(p?'box':'grid');S=await api('/state');position=place(p)?bound(p):'';render();return;
-    }
     if(pending.action==='batch'&&!pending.rows){preview();return;}
     const data={...pending,...d};
     if(data.slot==='none')data.slot='';
     data.expectedLayer=place(data.place)?.layer;
     data.targetLayer=place(data.target)?.layer;
     if(data.action==='return'&&(Number(data.bad)>0||data.place!==data.target)&&!data.note.trim())throw Error('请填写异位或损坏原因');
-    await api('/api/change',data);modal.close();
+    await api('/api/change',data);modal.close();if(['archive','undoCreate','unarchive'].includes(data.action)){labels.delete(data.code);reset('box');if(data.action!=='unarchive')filter='archived';q=data.code;}
     if(['create','batch','box','moveBox','move','edit'].includes(data.action)){
       reset('box');position=data.box?.trim().toUpperCase()||data.target||data.place||'';if(data.action==='edit')q=data.code;
     }
@@ -292,6 +319,12 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',async e=>{
   const el=e.target;
+  if(el.dataset.labelCode){
+    if(el.checked)labels.add(el.dataset.labelCode);else labels.delete(el.dataset.labelCode);
+    document.querySelectorAll('[data-label-code]').forEach(x=>{if(x.dataset.labelCode===el.dataset.labelCode)x.checked=el.checked;});
+    if($('#labelCount'))$('#labelCount').textContent='已选 '+labels.size+' 个物资';return;
+  }
+  if(el.id==='labelCopies'){try{$('#labelPreview').innerHTML=StockLabels.sheets(labelRecords(),Number(el.value));}catch(e){notify(e.message);}return;}
   if(el.id==='restore'&&el.files.length){try{stockStore.restore(await el.files[0].text());await load();notify('恢复完成');}catch(e){notify(e.message);}return;}
   if(el.name==='target'&&$('#change [name=slot]'))$('#change [name=slot]').innerHTML=options(slotsFor(el.value));
   if(el.name==='mode'&&pending?.action==='create'){
@@ -313,12 +346,14 @@ document.addEventListener('click',async e=>{
     if(a==='refresh'){await load();notify('已刷新');return;}
     if(a==='back')return back();
     if(a==='locate')return back(id);
-    if(a==='cloud'){
-      if(S.shared){await stockStore.connect('');reset('grid');await load();return;}
-      return show('连接 GitHub 私有台账','<p class="wide">仅使用限定到 Xuqixu-Fzu/102-labspace-data 的细粒度令牌，授予 Contents 读写权限。令牌仅保留在页面内存，直接请求 GitHub。不会上传本机已有记录。</p><a target="_blank" rel="noopener noreferrer" class="wide" href="https://github.com/settings/personal-access-tokens/new?name=Labspace102&amp;target_name=Xuqixu-Fzu&amp;contents=write">前往 GitHub 创建专用令牌 ↗</a>'+field('专用访问令牌','key','','required autocomplete="off"','password'),a,{},'连接');
-    }
+    if(a==='selectFiltered'){stockRows().forEach(b=>{if(!archived(item(b.code)))labels.add(b.code);});render();return;}
+    if(a==='clearLabels'){labels.clear();render();return;}
+    if(a==='selectLabel'){labels.add(id);notify('已加入批量打印');return;}
+    if(a==='labels')return labelModal([...labels]);
+    if(a==='label')return labelModal([id]);
+    if(a==='printLabels')return await StockLabels.print(labelRecords(),Number($('#labelCopies').value));
     if(a==='backup'){
-      const x=document.createElement('a');x.href=URL.createObjectURL(new Blob([stockStore.backup()],{type:'application/json'}));
+      const x=document.createElement('a');x.href=URL.createObjectURL(new Blob([await stockStore.backup()],{type:'application/json'}));
       x.download='102-ledger-'+S.today+'.json';x.click();setTimeout(()=>URL.revokeObjectURL(x.href),500);return;
     }
     if(a==='export')return download(id);
@@ -339,7 +374,7 @@ async function sync(){
   if(!S?.me||modal.open||document.hidden||$('input:focus,select:focus'))return;
   try{
     const v=await api('/api/version');
-    if(!modal.open&&(v.id!==S.me?.id||v.version!==S.version||v.today!==S.today))await load();
+    if(!modal.open&&(v.id!==S.me?.id||v.version!==S.version||v.today!==S.today||v.head!==S.head))await load();
   }catch(e){notify(e.message);}
 }
 setInterval(sync,15000);

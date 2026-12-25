@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 const root = new URL('../', import.meta.url);
 const read = p => readFile(new URL(p, root), 'utf8');
-const entries = new Set(['src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
+const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
 for (const p of entries) await access(new URL(p, root));
@@ -98,6 +98,15 @@ const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
  if (blocked.test(await read(p))) throw new Error('Unscreened reference in public file: '+p);
 }
+const inventory=await read('inventory.html');
+const inventoryRuntime=['src/stock.css','src/layout-data.js','src/boxes.js','src/stock-domain.js','src/stock-store.js','src/qr-code.js','src/stock-labels.js','src/stock.js'];
+const inventorySeen=[];
+for(const m of inventory.matchAll(/\s(?:src|href)="([^"]+)"/g)){
+ const u=new URL(m[1],root),name=m[1].split('?')[0].slice(2);
+ if(!m[1].startsWith('./')||u.searchParams.get('v')!==digest(await readFile(u)).slice(0,12))throw Error('Stale inventory runtime: '+m[1]);
+ inventorySeen.push(name);
+}
+if(JSON.stringify(inventorySeen)!==JSON.stringify(inventoryRuntime))throw Error('Inventory assets differ');
 const html=await read('index.html');
 const expectedRuntime=['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 const seenRuntime=[];
