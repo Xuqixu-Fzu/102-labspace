@@ -4268,6 +4268,7 @@ function panCameraScreen(dx,dy){
 }
 function endDrag(){dragState=null;}
 document.addEventListener("keydown",e=>{
+  if(document.getElementById('stockWindow')?.open){walkKeys.clear();return;}
   if(walkMode){
     const key=e.key.toLowerCase();
     if(key==="escape"){
@@ -4314,7 +4315,7 @@ function finishPointerInteraction(e){
   if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
     if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
     else {
-      const box=boxHit(dragState.obj,getRay(e.clientX,e.clientY));
+      const ray=getRay(e.clientX,e.clientY),box=boxHit(dragState.obj,ray)||directLayerHit(dragState.obj,ray);
       if(box){dragState=null;locateStock(box.id);return;}
       selectObject(dragState.obj.id);
     }
@@ -4650,7 +4651,28 @@ function placeStockActions(bounds=null){
   stockActions.style.left=Math.round(Math.max(pad,Math.min(maxX,x)))+'px';
   stockActions.style.top=Math.round(Math.max(pad,Math.min(maxY,y)))+'px';
 }
-let stockBox=null,stockFrame=null,pendingStockPlace='',stockCloseLocation='';
+let stockBox=null,stockFrame=null,pendingStockPlace='',stockCloseLocation='',stockReturnState=null;
+const canonicalStockPlace=id=>stockMap.retiredSlots?.[id]||id;
+function captureStockView(){
+  return {camera:structuredClone(camera),viewMode,zone:activeZoneFocus,zoneRestore:structuredClone(zoneFocusRestoreState),
+    selectedId,selectedIds:[...selectedIds],pumpEditState:structuredClone(pumpEditState),measured:uiMeasuredObjectId,
+    inventoryTarget:structuredClone(inventoryTarget),boxId:stockBox?.id||'',place:stockTarget.dataset.place||'',
+    stockVisible:!stockActions.hidden,walk:walkMode,walkCamera:structuredClone(walkCamera),walkReturn:structuredClone(walkReturnCamera),
+    scrollX:window.scrollX,scrollY:window.scrollY};
+}
+function restoreStockView(saved){
+  if(!saved)return;
+  camera=structuredClone(saved.camera);viewMode=saved.viewMode;
+  activeZoneFocus=saved.zone;zoneFocusRestoreState=structuredClone(saved.zoneRestore);
+  selectedId=saved.selectedId;selectedIds=[...saved.selectedIds];pumpEditState=structuredClone(saved.pumpEditState);
+  uiMeasuredObjectId=saved.measured;inventoryTarget=structuredClone(saved.inventoryTarget);
+  stockBox=stockMap.slots.find(b=>b.id===saved.boxId)||null;stockTarget.dataset.place=saved.place;
+  showStockActions(saved.stockVisible);
+  if(saved.walk&&walkMode){walkCamera=structuredClone(saved.walkCamera);walkReturnCamera=structuredClone(saved.walkReturn);walkKeys.clear();walkDragLook=false;walkLastPointer=null;walkLastFrame=0;}
+  document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===viewMode));
+  updateSelectionUI();
+  window.scrollTo(saved.scrollX,saved.scrollY);
+}
 const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
 const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
 function sendStockPlace(){
@@ -4659,6 +4681,8 @@ function sendStockPlace(){
   else stockFrame.contentWindow.postMessage({openStock:pendingStockPlace},location.origin==='null'?'*':location.origin);
 }
 function openStock(id=''){
+  id=canonicalStockPlace(id);
+  if(!stockDialog.open){stockReturnState=captureStockView();walkKeys.clear();walkDragLook=false;walkLastPointer=null;if(document.pointerLockElement===canvas)document.exitPointerLock();}
   pendingStockPlace=id;
   if(!stockFrame){
     stockFrame=document.createElement('iframe');
@@ -4683,8 +4707,9 @@ function stockOverview(){
   if(document.querySelector('.app.ui-detail-open'))document.getElementById('uiHideDetails').click();
 }
 stockDialog.addEventListener('close',()=>{
-  const id=stockCloseLocation;stockCloseLocation='';
-  if(id)locateStock(id);else stockOverview();
+  const id=stockCloseLocation,saved=stockReturnState;stockCloseLocation='';stockReturnState=null;
+  if(id){if(walkMode)exitWalkthrough();locateStock(id);}
+  else restoreStockView(saved);
 });
 function boxGeometry(o,b){
   const scale=o.id==='pump-blue-rack'?[o.w/1.2,o.h/2,o.d/.5]:[1,1,1];
@@ -4701,7 +4726,17 @@ function boxHit(o,ray){
   }
   return box;
 }
+function directLayerHit(o,ray){
+  if(o.id!=='tool-rack-2')return null;
+  const span=rackLayerHeightIntervals(o)[3];
+  if(!span)return null;
+  // Include the physical work surface immediately below the pegboard in the same single target.
+  const low=span.lo-.037,hit=rayObject({origin:[ray.origin[0],ray.origin[1]-low,ray.origin[2]],dir:ray.dir},
+    {...o,w:o.w-.066,h:span.hi-low});
+  return hit===null?null:stockMap.layers.find(l=>l.id==='R02-L04');
+}
 function locateStock(id){
+  id=canonicalStockPlace(id);
   const box=stockMap.slots.find(s=>s.id===id);
   const layer=stockMap.layers.find(l=>l.id===(box?.layer||id));
   if(!layer)return;
@@ -4725,7 +4760,7 @@ window.addEventListener('message',e=>{
     if(e.data?.type!=='labspace:stock-close')return;
   }else if(e.origin!==location.origin||!e.data?.closeStock&&!e.data?.locate)return;
   if(!stockDialog.open)return;
-  const id=e.data?.locate;
+  const id=typeof e.data?.locate==='string'?canonicalStockPlace(e.data.locate):'';
   stockCloseLocation=typeof id==='string'&&(stockMap.slots.some(x=>x.id===id)||stockMap.layers.some(x=>x.id===id))?id:'';
   stockDialog.close();
 });
@@ -4736,7 +4771,13 @@ drawDimensionOverlay=function(){
   if(!inventoryTarget||inventoryTarget.id!==selectedId||!o||activeZoneFocus!==o.zoneId||labLayoutEditing()||walkMode){
     inventoryTarget=null;stockBox=null;showStockActions(false);return;
   }
-  if(!stockBox){markInventoryLayer();showStockActions(true);placeStockActions();return;}
+  if(!stockBox){
+    markInventoryLayer();showStockActions(true);
+    const span=rackLayerHeightIntervals(o)[inventoryTarget.num-1];
+    const pts=span?[[-1,span.lo],[1,span.lo],[1,span.hi],[-1,span.hi]].map(([x,h])=>projectOverlayPoint(localPos(o,x*o.w*.5,h,-o.d*.5-.012))):[];
+    if(pts.length&&pts.every(Boolean))placeStockActions({left:Math.min(...pts.map(p=>p.x)),right:Math.max(...pts.map(p=>p.x)),top:Math.min(...pts.map(p=>p.y)),bottom:Math.max(...pts.map(p=>p.y))});else placeStockActions();
+    return;
+  }
   if(o.id!==stockBox.object){showStockActions(false);return;}
   const b=boxGeometry(o,stockBox);
   const pt=(dx,dy)=>projectOverlayPoint(localPos(o,b.x+dx*b.w/2,b.y+dy*b.h,b.z-b.d/2-.005));
@@ -4749,11 +4790,17 @@ drawDimensionOverlay=function(){
   const x=(corners[2].x+corners[3].x)/2,y=Math.max(35,Math.min(corners[2].y,corners[3].y)-6);
   c.fillStyle='#034d48';c.fillRect(x-58,y-23,116,24);c.font='bold 13px Segoe UI';c.textAlign='center';c.fillStyle='white';c.fillText(stockBox.id,x,y-6);c.restore();
 };
-window.labStock={open:openStock,locate:locateStock,center(id){
-  const slot=stockMap.slots.find(b=>b.id===id),o=objects.find(x=>x.id===slot?.object);
+window.labStock={open:openStock,locate:locateStock,viewState(){
+  const s=captureStockView();
+  return {camera:s.camera,viewMode:s.viewMode,zone:s.zone,selectedId:s.selectedId,selectedIds:s.selectedIds,
+    inventoryTarget:s.inventoryTarget,boxId:s.boxId,place:s.place,walk:s.walk,walkCamera:s.walkCamera};
+},center(id,part=''){
+  id=canonicalStockPlace(id);
+  const slot=stockMap.slots.find(b=>b.id===id),layer=stockMap.layers.find(l=>l.id===id),o=objects.find(x=>x.id===(slot?.object||layer?.object));
   if(!o)return null;
-  const b=boxGeometry(o,slot);
-  return projectOverlayPoint(localPos(o,b.x,b.y+b.h*.5,b.z-b.d*.5));
+  if(slot){const b=boxGeometry(o,slot);return projectOverlayPoint(localPos(o,b.x,b.y+b.h*.5,b.z-b.d*.5));}
+  const span=rackLayerHeightIntervals(o)[layer.num-1];
+  return span?projectOverlayPoint(localPos(o,0,id==='R02-L04'&&part==='platform'?span.lo-.022:(span.lo+span.hi)/2,-o.d*.5)):null;
 }};
 document.addEventListener('DOMContentLoaded',()=>{
   const panel=document.getElementById('uiBrowsePanel');
@@ -4765,7 +4812,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       const line=document.createElement('div');line.dataset.stock='';line.style='display:flex;gap:4px;flex-wrap:wrap;margin-top:5px';
       for(const entry of [layer,...stockMap.slots.filter(s=>s.layer===layer.id)]){
         const el=document.createElement('button');el.type='button';el.className='btn';el.style='font-size:11px;padding:4px 6px;min-height:24px';
-        el.textContent=entry===layer?'层台账':entry.id.slice(-3);el.title=entry.name;
+        el.textContent=entry===layer?(layer.id==='R02-L04'?'洞洞板 / 置物平台台账':'层台账'):entry.id.slice(-3);el.title=entry.name;
         el.onclick=()=>{if(entry===layer)openStock(entry.id);else locateStock(entry.id);};line.append(el);
       }
       row.lastElementChild.append(line);

@@ -19,7 +19,7 @@ try{
   p.setDefaultTimeout(5500);
   await p.goto(url);await p.locator('#uiBoot').waitFor({state:'hidden',timeout:30000});
   const slots=await p.evaluate(()=>inventoryMap.slots.map(b=>b.id));
-  assert.equal(new Set(slots).size,49);
+  assert.equal(new Set(slots).size,46);assert(!slots.some(x=>x.startsWith('R02-L04-B')));
   const f=p.frameLocator('#stockWindow iframe');
   const click=a=>f.locator('[data-a="'+a+'"]').first().click();
   const fill=(name,s)=>f.locator('[name="'+name+'"]').fill(s);
@@ -29,23 +29,29 @@ try{
   await click('back');
   const overview=()=>p.waitForFunction(()=>!document.querySelector('#stockWindow').open&&document.querySelector('#stockTarget').hidden&&document.querySelector('[data-view="door"]').classList.contains('active')&&!labspaceStatus().selected);
   await overview();
-  const tests=width===1440?slots:['R01-L04-B03','R02-L04-B01','P02-L02-B02'];
+  const tests=width===1440?[...slots,'R02-L04','R02-L04']:['R01-L04-B03','R02-L04','P02-L02-B02'];
+  let checkedWorktop=false;
   for(const id of tests){
     await p.evaluate(id=>labStock.locate(id),id);await p.waitForTimeout(350);
-    const pt=await p.evaluate(id=>labStock.center(id),id);
+    const part=id==='R02-L04'&&checkedWorktop?'platform':'';if(id==='R02-L04')checkedWorktop=true;
+    const pt=await p.evaluate(({id,part})=>labStock.center(id,part),{id,part});
     const rect=await p.locator('#scene').boundingBox();
     await p.mouse.click(rect.x+pt.x,rect.y+pt.y);
     await p.locator('#stockTarget').waitFor({state:'visible'});
     assert.equal(await p.locator('#stockTarget').getAttribute('data-place'),id,'first box click must select exact physical box');
     assert.equal(await p.locator('#stockWindow').evaluate(d=>d.open),false,'first box click must not open dialog');
     assert(await p.locator('#stockActions').evaluate(el=>{const a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;}));
+    const before=await p.evaluate(()=>labStock.viewState());
     await p.locator('#stockTarget').click();
     try{await f.locator('.location .chosen[data-id="'+id+'"]').waitFor({state:'visible',timeout:3000});}
     catch(e){console.log('FAILED',id,pt,await p.locator('#stockTarget').textContent());throw e;}
-    await click('back');await overview();
+    if(id==='R02-L04')assert.equal(await f.locator('.location [data-id^="R02-L04-B"]').count(),0);
+    await click('back');await p.locator('#stockWindow').waitFor({state:'hidden'});
+    await p.waitForFunction(before=>JSON.stringify(labStock.viewState())===JSON.stringify(before),before);
+    assert.deepEqual(await p.evaluate(()=>labStock.viewState()),before);
   }
   await p.evaluate(()=>labStock.locate('R01-L04-B03'));await p.locator('#stockCancel').click();await overview();
-  console.log('PASS pick, opt-in dialog, cancel and anchored button bounds',width,tests.length);
+  console.log('PASS real box/worktop pick, opt-in dialog, exact view retention and cancel',width,tests.length);
   await p.evaluate(()=>labStock.open('R01-L04-B03'));
   await click('box');await fill('box','BOX-01');await fill('name','测试箱');
   assert.equal(await f.locator('[name=slot]').inputValue(),'R01-L04-B03');

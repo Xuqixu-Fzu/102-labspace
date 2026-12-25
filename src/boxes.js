@@ -4,7 +4,7 @@
   const layers=Object.entries(ids).flatMap(([object,key])=>{
     const rack=model.objects.find(o=>o.id===object);
     return model.rackLayers[object].map(({name,purpose},i)=>({
-      id:key+'-L0'+(i+1),object,rack:rack.name,zone:rack.zoneId,num:i+1,name,purpose
+      id:key+'-L0'+(i+1),object,rack:rack.name,zone:rack.zoneId,num:i+1,name:key==='R02'&&i===3?'第4层（洞洞板及置物平台）':name,purpose
     }));
   });
   // Local coordinates on the working face: +X is left; y is the base in metres.
@@ -23,9 +23,10 @@
   row('R01',6,2.201,[[.735,.355],[.26,.37],[-.21,.37],[-.70,.46]].map(([x,w])=>[x,w,.21,.45]));
   const pitch=.234+(1.2-.066-4*.234)/5;
   [.029,.246,.622].forEach((y,i)=>row('R02',i+1,y,[1.5,.5,-.5,-1.5].map(k=>[pitch*k,.234,.14,.414])));
-  row('R02',4,.997,[[.425,.184,.083,.25,-.044,0,'左收纳篮'],[.212,.19,.086,.25,-.044,0,'右收纳篮'],[-.215,.16,.054,.116,-.115,0,'黑色工具盒']]);
+  // R02-L04 is one open work surface and pegboard, not a row of inventory bins.
   for(const [n,y,h] of [[5,1.825,.284],[6,2.20,.234]])row('R02',n,y,[.40,0,-.40].map(x=>[x,.30,h,.414]));
   row('P02',2,.552,[[.39,.26,.155,.32,-.01],[.095,.25,.145,.32,-.01],[-.175,.23,.133,.31,-.015],[-.445,.18,.115,.255,.03]]);
   row('P02',4,1.352,[[0,.38,.19,.13,.136,0,'安全帽后方工具箱']]);
-  window.inventoryMap={layers,slots};
+  const retiredSlots=Object.freeze({'R02-L04-B01':'R02-L04','R02-L04-B02':'R02-L04','R02-L04-B03':'R02-L04'});
+  window.inventoryMap={layers,slots,retiredSlots};
 })();

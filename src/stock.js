@@ -16,8 +16,8 @@ const brand=`<div class="brand"><i>${ico('box')}</i><div>LABSPACE<small>102 试�
 const btn=(a,label,id='',cls='',icon='')=>`<button type="button" data-a="${a}" data-id="${esc(id)}" class="${cls}">${icon?ico(icon):''}${esc(label)}</button>`;
 const link=id=>btn('locate',place(id)?.slot?'定位箱子':'三维定位',place(id)?.slot||place(id)?.layer||id,'','scene');
 const api=stockStore.api;
-const bound=id=>S.boxes.find(b=>b.slot===id)?.id||id;
-const available=()=>S.places.filter(p=>bound(p.id)===p.id);
+const bound=id=>window.inventoryMap.retiredSlots?.[id]||S.boxes.find(b=>b.slot===id)?.id||id;
+const available=()=>S.places.filter(p=>!p.retired&&bound(p.id)===p.id);
 const pill=(s,c='')=>`<span class="pill ${c}">${esc(s)}</span>`;
 const options=(arr,val)=>arr.map(x=>{const [v,t]=Array.isArray(x)?x:[x,x];return `<option value="${esc(v)}" ${v==val?'selected':''}>${esc(t)}</option>`;}).join('');
 const field=(label,key,v='',attrs='required',type='text')=>`<label>${label}<input name="${key}" type="${type}" value="${esc(v)}" ${attrs}></label>`;

@@ -4,7 +4,8 @@ import {fileURLToPath} from 'node:url';
 import {join,resolve,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const platform='https://xuqixu-fzu.github.io/102-labspace/',site='https://lab102-inventory.twiggycat8.chatgpt.site',qa=process.argv.includes('--qa'),candidate=process.argv.includes('--candidate');
+const platform='https://xuqixu-fzu.github.io/102-labspace/',site='https://lab102-inventory.twiggycat8.chatgpt.site',qa=process.argv.includes('--qa'),candidate=process.argv.includes('--candidate'),mockStock=process.argv.includes('--mock-stock');
+assert(!(qa&&mockStock),'Choose either isolated QA or mock-stock');
 let qaKey='';
 if(qa){
  console.log('Ready for temporary isolated QA key (hidden).');
@@ -19,6 +20,12 @@ const br=await chromium.launch({channel:'msedge',headless:true,args:['--test-thi
 const loc='R01-L04-B03',wait=15000;
 async function newView(width){
  const ctx=await br.newContext({viewport:{width,height:900},acceptDownloads:true});
+ if(mockStock)await ctx.route(site+'/api/**',async route=>{
+  const path=new URL(route.request().url()).pathname;
+  assert.equal(route.request().method(),'GET','mock-stock must not call production writes');
+  const body=path==='/api/state'?{version:101,initialized:true,items:[],reservedCount:0,nextCode:'WZ-0001'}:path==='/api/history'?{changes:[]}:null;
+  assert(body,'Unexpected production route '+path);await route.fulfill({contentType:'application/json',body:JSON.stringify(body)});
+ });
  if(qa)await ctx.addInitScript(({key,origin})=>{
   if(location.origin!==origin)return;const native=window.fetch.bind(window);
   window.fetch=(resource,init={})=>{const u=new URL(typeof resource==='string'?resource:resource.url,location.href);if(u.origin!==origin||!u.pathname.startsWith('/api/'))return native(resource,init);const h=new Headers(init.headers||{});h.set('X-Embed-QA',key);return native(resource,{...init,headers:h});};
@@ -47,21 +54,27 @@ async function checkOverview(v){
  await v.p.waitForFunction(()=>!document.querySelector('#stockWindow').open&&document.querySelector('#stockTarget').hidden&&document.querySelector('#zoneFocusStatus').textContent.includes('未启用分区聚焦')&&document.querySelector('[data-view="door"]').classList.contains('active')&&!window.labspaceStatus().selected);
  assert.equal(await v.p.locator('.object-meta').filter({hasText:'分区外暂时隐藏'}).count(),0);
 }
+async function retained(v,saved){
+ await v.dialog.waitFor({state:'hidden'});
+ await v.p.waitForFunction(s=>JSON.stringify(labStock.viewState())===JSON.stringify(s),saved,{timeout:wait});
+ assert.deepEqual(await v.p.evaluate(()=>labStock.viewState()),saved);
+}
 async function checkExit(v){
- // The explicit locate action retains a real highlighted position, and normal exits restore every zone.
- await openPlace(v,loc);
- await v.frame.locator('#locatePlace').click();
- await v.dialog.waitFor({state:'hidden'});await v.p.locator('#stockTarget').waitFor({state:'visible'});
+ // The original camera must remain fixed, including a non-default zoom and the selected zone/location.
+ if(await v.dialog.evaluate(d=>d.open)){await v.frame.locator('#back3d').click();await v.dialog.waitFor({state:'hidden'});}
+ await v.p.locator('[data-view="3d"]').click();
+ const rect=await v.p.locator('#scene').boundingBox();await v.p.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.5);await v.p.mouse.wheel(0,-220);await v.p.waitForTimeout(200);
+ let saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,'R02-L04');await v.frame.locator('#back3d').click();await retained(v,saved);
+ // Explicit 3D location remains an intentional view change.
+ await openPlace(v,loc);await v.frame.locator('#locatePlace').click();await v.dialog.waitFor({state:'hidden'});await v.p.locator('#stockTarget').waitFor({state:'visible'});
  assert((await v.p.locator('#stockTarget').textContent()).includes(loc));
- await openPlace(v,loc);await v.frame.locator('#back3d').click();await checkOverview(v);
- await v.p.evaluate(id=>{labStock.locate(id);labStock.open(id);},loc);
- await v.frame.locator('#placeFocusText').waitFor();await v.frame.locator('#search').focus();await v.p.keyboard.press('Escape');await checkOverview(v);
- await v.p.evaluate(id=>{labStock.locate(id);labStock.open(id);},'P02-L04-B01');
- await v.frame.locator('#placeFocusText').waitFor();
- // Native dialog close path also restores overview (including mobile/browser close).
- await v.p.evaluate(()=>document.querySelector('#stockWindow').close());await checkOverview(v);
- await v.p.evaluate(()=>{labStock.locate('P01-L01');labStock.open('P01-L01');});
- if(v.p.viewportSize().width>640){await v.p.mouse.click(1,1);await checkOverview(v);}else{await v.frame.locator('#back3d').click();await checkOverview(v);}
+ saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,loc);await v.frame.locator('#back3d').click();await retained(v,saved);
+ await v.p.evaluate(id=>labStock.locate(id),'R02-L04');saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,'R02-L04');await v.frame.locator('#search').focus();await v.p.keyboard.press('Escape');await retained(v,saved);
+ await v.p.evaluate(id=>labStock.locate(id),'P02-L04-B01');saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,'P02-L04-B01');await v.p.evaluate(()=>document.querySelector('#stockWindow').close());await retained(v,saved);
+ await v.p.evaluate(()=>labStock.locate('P01-L01'));saved=await v.p.evaluate(()=>labStock.viewState());await openPlace(v,'P01-L01');
+ if(v.p.viewportSize().width>640)await v.p.mouse.click(1,1);else await v.frame.locator('#back3d').click();
+ await retained(v,saved);
+ await v.p.locator('#stockCancel').click();await checkOverview(v);
 }
 async function create(v){
  const before=await state(v);
@@ -101,8 +114,8 @@ try{
   assert(first.items.every(i=>!('owner'in i||'alias'in i))&&!('orders'in first||'users'in first));assert(first.initialized);
   await openPlace(A,loc);await A.frame.locator('#back3d').click();await A.dialog.waitFor({state:'hidden'});await A.p.evaluate(()=>labStock.open(''));await A.frame.locator('#connection').waitFor();assert(await A.dialog.evaluate(d=>d.open));assert.equal(A.ctx.pages().length,1);
   await A.frame.locator('#back3d').click();await checkOverview(A);await checkExit(A);await checkExit(B);
-  console.log('PASS actual live shared data, no real write, original popup open/close/reopen and box filtering');
-  console.log('PASS ordinary exits, Escape, native close, backdrop, mobile and explicit 3D localization; all-zone overview restored');
+  console.log(mockStock?'PASS mocked inventory, original popup open/close/reopen and exact filtering':'PASS actual live shared data, no real write, original popup open/close/reopen and box filtering');
+  console.log('PASS ordinary exits, Escape, native close, backdrop and mobile retain exact prior camera; explicit location/cancel still work');
  }
  assert.deepEqual(A.errs,[]);assert.deepEqual(B.errs,[]);
  await A.ctx.close();await B.ctx.close();

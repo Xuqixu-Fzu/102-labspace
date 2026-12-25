@@ -1,7 +1,7 @@
 // Shared inventory rules. No credentials, storage or network access.
 (function(root){
  root.createStockDomain=function(map){
-  const {layers,slots}=map;
+  const {layers,slots}=map,retired=map.retiredSlots||{};
   const initial=()=>({schema:1,version:0,boxes:[],items:[],balances:[],orders:[],events:[],users:[],requests:[]});
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
   const date=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
@@ -19,7 +19,9 @@
     return {ready,hold,outstanding,undo,canArchive:!!i&&!archived(i)&&!ready&&!hold&&!outstanding};
   }
   function places(s){
-    return [...layers.map(({id,name})=>({id,name,layer:id})),...slots.map(b=>({id:b.id,layer:b.layer,name:b.name,slot:b.id})),...s.boxes];
+    const old=Object.entries(retired).filter(([id])=>s.balances.some(b=>b.place===id)||s.orders.some(o=>o.place===id)||s.boxes.some(b=>b.slot===id))
+      .map(([id,layer])=>({id,layer,name:'历史库位（现为整层工作台）',retired:true}));
+    return [...layers.map(({id,name})=>({id,name,layer:id})),...slots.map(b=>({id:b.id,layer:b.layer,name:b.name,slot:b.id})),...old,...s.boxes];
   }
   function verify(s){
     check(s?.schema===1&&Number.isSafeInteger(s.version)&&s.version>=0&&Object.keys(initial()).slice(2).every(k=>Array.isArray(s[k])),'台账格式错误');
@@ -32,7 +34,7 @@
     for(const u of s.users)fields(u,['id','name','admin','active']);
     check(s.requests.every(r=>typeof r==='string'&&r.length<=40),'请求记录错误');
     const ps=places(s);
-    for(const b of s.boxes)check(code(b.id)===b.id&&lookup(layers,b.layer)&&(!b.slot||lookup(slots,b.slot)?.layer===b.layer),'箱号或位置无效');
+    for(const b of s.boxes)check(code(b.id)===b.id&&lookup(layers,b.layer)&&(!b.slot||lookup(slots,b.slot)?.layer===b.layer||retired[b.slot]===b.layer),'箱号或位置无效');
     for(const i of s.items){
       check(code(i.code)===i.code&&['逐件借还','按量借还','消耗领用'].includes(i.mode),'物资编号或类型错误');
       text(i.name,60);text(i.category,32);text(i.unit,8);optional(i.spec,100);optional(i.owner,40);optional(i.alias,80);
@@ -63,7 +65,7 @@
       if(slot)check(!s.balances.some(r=>r.place===slot),'该箱位有物资记录，请先核对');
       if(slot)check(lookup(slots,slot)?.layer===b.target&&!s.boxes.some(x=>x.slot===slot&&x.id!==id),'所选箱位已被占用或层位不符');
       if(a==='box'){
-        check(!lookup(ps,id),'箱号已存在');s.boxes.push({id,name:text(b.name),layer:b.target,slot});
+        check(!lookup(ps,id)&&!retired[id],'箱号已存在或属于历史库位');s.boxes.push({id,name:text(b.name),layer:b.target,slot});
         record('建箱',0,id,slot||b.target);
       }else{
         const box=lookup(s.boxes,id);check(box,'模型固定箱请使用物资移位');record('整箱移位',0,box.slot||box.layer,slot||b.target,null,id);Object.assign(box,{layer:b.target,slot});
@@ -91,7 +93,7 @@
     if(a==='edit'||a==='create'){
       const f={name:text(b.name,60),category:text(b.category,32),spec:optional(b.spec,100),owner:optional(b.owner,40),alias:optional(b.alias,80)};
       if(a==='edit'){check(i,'物资不存在');Object.assign(i,f);return record('修订档案');}
-      check(!i&&c,'物资编号已使用（含归档），不可重复建档');check(['逐件借还','按量借还','消耗领用'].includes(b.mode),'请选择管理方式');s.items.unshift({...f,code:c,unit:text(b.unit,8),mode:b.mode});
+      check(!i&&c,'物资编号已使用（含归档），不可重复建档');check(!retired[p],'洞洞板及置物平台请使用 R02-L04');check(['逐件借还','按量借还','消耗领用'].includes(b.mode),'请选择管理方式');s.items.unshift({...f,code:c,unit:text(b.unit,8),mode:b.mode});
     }
     check(lookup(ps,p),'请选择库位');if(b.expectedLayer)check(lookup(ps,p).layer===b.expectedLayer,'库位已变化，请刷新核对');
     const n=Number(b.qty);
