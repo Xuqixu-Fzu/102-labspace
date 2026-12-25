@@ -74,6 +74,8 @@ try {
     const material = helmetPlastic.includes(key)
       ? new THREE.MeshPhysicalMaterial({color,roughness,metalness,envMapIntensity:envIntensity,clearcoat:0.24,clearcoatRoughness:0.42,side:THREE.DoubleSide})
       : new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:envIntensity,side:THREE.DoubleSide});
+    // The pale translucent parts box is the only newly transparent material.
+    if(key==="#a6bec2"){material.transparent=true;material.opacity=.42;material.depthWrite=false;}
     materialCache.set(key,material); return material;
   }
   function geometryFor(source) {

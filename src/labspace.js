@@ -22,15 +22,31 @@ if (!gl) {
 const initialRoom = window.LABSPACE_LAYOUT.room;
 const initialObjects = window.LABSPACE_LAYOUT.objects;
 const RACK_LAYER_DEFAULTS = window.LABSPACE_LAYOUT.rackLayers;
-const RACK_LAYER_DEFAULT_VERSION = 1;
-const oldPublicRackPurposes = {"tool-rack-3":"通用收纳","tool-rack-2":"工具收纳","tool-rack-1":"防护用品"};
+const RACK_LAYER_DEFAULT_VERSION = 2;
+const oldPublicRackPurposes = {"tool-rack-3":"通用收纳","tool-rack-2":"工具收纳"};
+const previousRackLayers={
+  "tool-rack-3":[
+    ["第1层（底层）","开放式：大油缸、大阀等大型液压元件"],
+    ["第2层","油缸、阀块、液压阀、压力传感器及测压接头"],
+    ["第3层","分类收纳箱×4（420×550×330 mm）"],
+    ["第4层","分类收纳箱、电子元件、密封圈/O形圈、示波器、直流电源"],
+    ["第5层（预留）","预留箱×4（385×530×230 mm）"],
+    ["第6层（顶部）","预留箱×3（335×450×210 mm）及吊绳"]],
+  "tool-rack-2":[
+    ["第1层（底层）","常用螺栓、其他规格螺栓、直接/转接头、三通/变径接头"],
+    ["第2层","螺母、弯头接头、垫片/销钉/钉子、快速接头"],
+    ["第3层","常用O形圈、其他密封圈/组合垫片、预留盒×2"],
+    ["第4层（洞洞板）","120×80 cm洞洞板：扳手、螺丝刀、钳子、锤子、电钻"],
+    ["第5层","分类收纳箱×3（300×500×280 mm）"],
+    ["第6层（顶部）","低频使用箱×2及预留箱×1（300×500×230 mm）"]]
+};
 
 const ZONE_DEFINITIONS = [
-  {id:"pump",name:"泵站区",description:"泵站及配套控制台"},
+  {id:"pump",name:"泵站区",description:"泵站、控制台及油管物料收纳"},
   {id:"test",name:"转悬试验区",description:"转向、悬架台架及操作设备"},
-  {id:"storage",name:"置物区",description:"三个工具架"}
+  {id:"storage",name:"置物区",description:"通用物料架、工具架及固定柱"}
 ];
-const DEFAULT_ZONE_BY_ID = {"pump-station":"pump","obj-1793671232771-462":"pump","steering-rig":"test","suspension-rig":"test","computer-desk":"test","operator-chair":"test","right-upper-box":"test","right-lower-box":"test","obj-1793600542683-951":"test","tool-rack-1":"storage","tool-rack-2":"storage","tool-rack-3":"storage","left-wall-fixed-column":"storage"};
+const DEFAULT_ZONE_BY_ID = {"pump-station":"pump","obj-1793671232771-462":"pump","steering-rig":"test","suspension-rig":"test","computer-desk":"test","operator-chair":"test","right-upper-box":"test","right-lower-box":"test","obj-1793600542683-951":"test","pump-hose-rack":"pump","pump-blue-rack":"pump","tool-rack-2":"storage","tool-rack-3":"storage","left-wall-fixed-column":"storage"};
 function normalizeObjectModelVariant(o){
   if(!o)return o;
   const normalized={...o,clearanceVisible:o.clearanceVisible!==false};
@@ -1936,7 +1952,213 @@ function makeStorageHelmetMeshes(){
   return {shell,rim,band,web:join(web(0,0),web(1,.0018))};
 }
 
+// New pump-side storage geometry. All dimensions use the existing local X/Y/Z convention.
+function shelfTint(hex,factor){
+  const value=parseInt(hex.slice(1),16);
+  const shade=n=>Math.max(0,Math.min(255,Math.round(n*factor))).toString(16).padStart(2,"0");
+  return "#"+shade((value>>16)&255)+shade((value>>8)&255)+shade(value&255);
+}
+let hoseRackGeometry=null,hoseFittingHex=null,storageRollMesh=null;
+function makeStorageRoll(){
+  const p=[],n=[],idx=[],N=36,ri=.25;
+  const quad=(a,b,c,d,normal)=>{const i=p.length/3;for(const v of [a,b,c,d]){p.push(...v);n.push(...normal);}idx.push(i,i+1,i+2,i,i+2,i+3);};
+  for(let i=0;i<N;i++){
+    const a=i/N*Math.PI*2,b=(i+1)/N*Math.PI*2,m=(a+b)/2;
+    const v=(r,y,t)=>[r*Math.cos(t),y,r*Math.sin(t)];
+    const u=[Math.cos(m),0,Math.sin(m)];
+    quad(v(1,-.5,a),v(1,-.5,b),v(1,.5,b),v(1,.5,a),u);
+    quad(v(ri,-.5,b),v(ri,-.5,a),v(ri,.5,a),v(ri,.5,b),u.map(x=>-x));
+    quad(v(ri,.5,a),v(1,.5,a),v(1,.5,b),v(ri,.5,b),[0,1,0]);
+    quad(v(ri,-.5,b),v(1,-.5,b),v(1,-.5,a),v(ri,-.5,a),[0,-1,0]);
+  }
+  return createMesh(p,n,idx);
+}
+function drawStorageRoll(o,x,y,z,r,h,color,rx=0,rz=0){
+  const pt=localPos(o,x,y,z);
+  drawMesh(storageRollMesh ||= makeStorageRoll(),modelMatrix(...pt,r,h,r,o.yaw,rx,rz),color,false);
+}
+function makeHoseTube(points,radius){
+  // A continuous swept rubber tube, sharing vertices along the sampled centreline.
+  const p=[],normal=[],indices=[],segments=8;
+  const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  points.forEach((v,i)=>{
+    const tangent=normalize(sub(points[Math.min(i+1,points.length-1)],points[Math.max(0,i-1)]));
+    const u=normalize(cross(tangent,Math.abs(tangent[2])>.95?[1,0,0]:[0,0,1]));
+    const w=normalize(cross(tangent,u));
+    for(let j=0;j<segments;j++){
+      const a=j*Math.PI*2/segments,c=Math.cos(a),s=Math.sin(a);
+      const q=u.map((x,k)=>x*c+w[k]*s);
+      p.push(...v.map((x,k)=>x+radius*q[k]));normal.push(...q);
+      if(i<points.length-1){const A=i*segments+j,B=i*segments+(j+1)%segments,C=A+segments,D=B+segments;indices.push(A,C,B,B,C,D);}
+    }
+  });
+  // All fittings sit on the ends of the same continuous rubber path.
+  return createMesh(p,normal,indices);
+}
+function sampleHoseCurve(nodes,steps=5){
+  const out=[];
+  for(let i=0;i<nodes.length-1;i++){
+    const a=nodes[Math.max(0,i-1)],b=nodes[i],c=nodes[i+1],d=nodes[Math.min(nodes.length-1,i+2)];
+    for(let j=0;j<steps;j++){
+      const t=j/steps,t2=t*t,t3=t2*t;
+      out.push(b.map((v,k)=>.5*(2*v+(-a[k]+c[k])*t+(2*a[k]-5*v+4*c[k]-d[k])*t2+(-a[k]+3*v-3*c[k]+d[k])*t3)));
+    }
+  }
+  out.push(nodes[nodes.length-1]);return out;
+}
+function buildPumpHoseGeometry(){
+  const result=[],levels=[.62,1.18,1.74],xs=[-.72,-.24,.24,.72];
+  const turns=[1.3,1.8,2.0,1.25,1.85,2.25,1.4,1.1,1.0,2.15,1.65,2.0];
+  for(let row=0;row<3;row++)for(let col=0;col<4;col++){
+    const k=row*4+col,r=[.010,.012,.0125,.009,.013,.014,.011,.009,.010,.012,.011,.013][k];
+    const cx=xs[col],top=levels[row]+.023+r;
+    const width=[.17,.185,.16,.165][(col+row)%4];
+    const drop=[.40,.425,.365,.415][(row*2+col)%4];
+    const endAngle=turns[k]*Math.PI*2+.55;
+    const nodes=[];const count=Math.ceil((endAngle+.55)/(Math.PI/10));
+    for(let i=0;i<=count;i++){
+      const t=-.55+(endAngle+.55)*i/count;
+      const v=i/count,shape=1+.07*Math.sin(t+.4*k);
+      nodes.push([cx+width*Math.sin(t)*(1+.11*Math.sin(t+.8*k)),
+        top-drop*.5*(1-Math.cos(t))*shape,
+        .115-.17*v+.012*Math.sin(2*t+.6*k)]);
+    }
+    // Tail ends sag naturally from the loosely wound coil.
+    const first=nodes[0],last=nodes[nodes.length-1];
+    nodes.unshift([first[0]-.045,Math.max(.115,first[1]-.16),first[2]-.012]);
+    nodes.push([last[0]+.025,Math.max(.115,last[1]-.13),last[2]-.018]);
+    const points=sampleHoseCurve(nodes,4);
+    const ends=[{point:points[0],dir:normalize(points[0].map((v,i)=>v-points[1][i]))},
+      {point:points[points.length-1],dir:normalize(points[points.length-1].map((v,i)=>v-points[points.length-2][i]))}];
+    const mesh=makeHoseTube(points,r);
+    result.push({mesh,r,ends,color:k===8?"#a2b5b9":["#25282b","#222629","#303436","#191e21"][k%4],fitting:k%4===2?"#b6a477":"#a9b7be"});
+  }
+  return result;
+}
+function renderPumpHoseRack(o){
+  const sx=o.w/2,sy=o.h/2,sz=o.d/.5,blue="#125c9e",edge="#287ab9",dark="#153d65";
+  const box=(x,y,z,w,h,d,c,rx=0,rz=0)=>part(o,x*sx,y*sy,z*sz,w*sx,h*sy,d*sz,c,rx,rz);
+  // A rear two-upright steel rack, NOT a shelving rack or perforated panel.
+  for(const x of [-.97,.97]){
+    box(x,1,.222,.060,2,.056,blue);
+    box(x,.027,0,.060,.054,.50,blue);
+    box(x,.022,-.221,.065,.044,.058,dark);
+    box(x,.2265,.0235,.025,Math.hypot(.347,.397),.025,edge,Math.atan2(.397,.347));
+  }
+  box(0,.08,.222,1.94,.050,.056,blue);
+  for(const y of [.62,1.18,1.74]){
+    box(0,y,.221,1.94,.046,.052,blue);
+    for(const x of [-.72,-.24,.24,.72]){
+      box(x,y,.004,.048,.046,.410,edge);
+      box(x,y,-.209,.048,.046,.016,dark);
+      // small end stop of the actual projecting square-tube arm
+      box(x,y+.031,-.201,.048,.020,.024,edge);
+    }
+  }
+  hoseRackGeometry ||= buildPumpHoseGeometry();
+  hoseFittingHex ||= makeCylinder(6);
+  const [wx,wz]=roomToWorld(o.x,o.z);
+  const model=modelMatrix(wx,0,wz,sx,sy,sz,o.yaw);
+  const rod=(a,b,r,c,hex=false)=>{
+    const A=a.map((v,i)=>v*[sx,sy,sz][i]),B=b.map((v,i)=>v*[sx,sy,sz][i]);
+    const delta=B.map((v,i)=>v-A[i]),len=Math.hypot(...delta);
+    if(len<.00001)return;
+    const center=A.map((v,i)=>(v+B[i])/2),p=localPos(o,...center);
+    drawMesh(hex?hoseFittingHex:cylinder,modelMatrix(...p,r*sx,len,r*sz,o.yaw,
+      Math.atan2(delta[2],Math.hypot(delta[0],delta[1])),Math.atan2(-delta[0],delta[1])),c,false);
+  };
+  hoseRackGeometry.forEach(h=>{
+    drawMesh(h.mesh,model,h.color,false);
+    for(const e of h.ends){
+      const point=t=>e.point.map((v,i)=>v+e.dir[i]*t);
+      rod(point(-.006),point(.032),h.r*1.28,"#a5b2b8");
+      rod(point(.030),point(.048),h.r*1.44,h.fitting,true);
+      rod(point(.047),point(.062),h.r*.89,"#bec8ca");
+    }
+  });
+}
+function renderPumpStorageRack(o){
+  const sx=o.w/1.2,sy=o.h/2,sz=o.d/.5;
+  const blue="#1469ac",edge="#267bb7",deck="#315c80",dark="#184a78";
+  const p=(x,y,z,w,h,d,c,rx=0,rz=0,mesh="box",yaw=0)=>part(o,x*sx,y*sy,z*sz,w*sx,h*sy,d*sz,c,rx,rz,mesh,yaw);
+  const decks=[.12,.52,.92,1.32,1.79];
+  for(const x of [-.575,.575])for(const z of [-.225,.225]){
+    p(x,1,z,.05,2,.05,blue);
+    p(x,.025,z,.05,.05,.05,dark);
+    for(let y=.12;y<1.94;y+=.095)p(x,y,z+(z<0?-.024:.024),.008,.016,.003,"#124e7d");
+  }
+  for(const y of decks){
+    for(const z of [-.225,.225])p(0,y,z,1.10,.042,.05,blue);
+    for(const x of [-.575,.575])p(x,y,0,.05,.042,.40,edge);
+    p(0,y+.022,0,1.10,.020,.402,deck);
+  }
+  const top=decks.map(y=>y+.032);
+  const bin=(x,y,z,w,h,d,c)=>{
+    const darkc=shelfTint(c,.78),lip=shelfTint(c,1.16);
+    p(x,y+.012,z,w,.024,d,c);
+    for(const s of [-1,1]){
+      p(x+s*(w/2-.009),y+h/2,z,.018,h,d,c);
+      p(x,y+h/2,z+s*(d/2-.009),w-.032,h,.018,c);
+      p(x+s*(w/2-.006),y+h,z,.023,.016,d,lip);
+      p(x,y+h,z+s*(d/2-.007),w,.016,.022,lip);
+    }
+    p(x,y+h*.65,z-d/2-.002,w*.29,.025,.01,darkc);
+    for(const ix of [-.35,-.17,.17,.35])p(x+w*ix,y+h*.46,z-d/2-.003,.008,h*.58,.008,lip);
+  };
+  const caseBox=(x,y,z,w,h,d,c)=>{
+    p(x,y+(h-.021)/2,z,w,h-.021,d,c);
+    p(x,y+h-.0105,z,w*1.015,.021,d*1.015,shelfTint(c,1.22));
+    p(x,y+h*.58,z-d/2-.006,w*.28,.028,.011,"#29343c");
+    for(const t of [-1,1])p(x+t*w*.38,y+h*.69,z-d/2-.007,.018,.044,.012,"#87979c");
+  };
+  // Floor / cylinder rods: their lower tangents rest directly on the lowest board.
+  for(let i=0;i<3;i++){
+    const r=.025+i*.012,xx=.32-i*.11,zz=-.13+i*.105;
+    p(xx,top[0]+r,zz,r,.55-i*.05,r,i===1?"#343b40":"#a9b7bd",Math.PI/2,0,"cylinder",Math.PI/2);
+    p(xx-.22,top[0]+r,zz,r*1.04,.035,r*1.04,"#87969e",Math.PI/2,0,"cylinder",Math.PI/2);
+  }
+  p(-.385,top[0]+.045,0,.21,.09,.23,blue);
+  p(-.385,top[0]+.115,0,.16,.09,.18,dark);
+  p(-.385,top[0]+.170,-.055,.195,.028,.035,"#9ba9ad");
+  p(-.385,top[0]+.170,.055,.195,.028,.035,"#7f8d94");
+  // Two blue bins, a clear open parts box and a small black case.
+  bin(.39,top[1],-.010,.26,.155,.32,"#1869a9");
+  bin(.095,top[1],-.010,.25,.145,.32,"#2878b9");
+  bin(-.175,top[1],-.015,.23,.133,.31,"#a6bec2");
+  for(const x of [-.235,-.17,-.105])p(x,top[1]+.037,-.035,.041,.050,.055,"#809097",0,0,"box");
+  caseBox(-.445,top[1],.01,.18,.115,.285,"#30373b");
+  // Hydraulic fittings and valve blocks, with compact supported test fixture.
+  for(const [x,w,h,d] of [[.41,.245,.092,.245],[.14,.23,.12,.25],[-.13,.21,.085,.205]]){
+    p(x,top[2]+h/2,0,w,h,d,"#838d93");
+    for(const z of [-.066,.060])for(const dx of [-.047,.047]){
+      p(x+dx,top[2]+h+.012,z,.023,.024,.023,"#acb8b9",0,0,"cylinder");
+      p(x+dx,top[2]+h+.027,z,.013,.009,.013,"#414a4d",0,0,"cylinder");
+    }
+  }
+  for(const x of [-.50,-.27])for(const z of [-.115,.115])p(x,top[2]+.10,z,.025,.20,.025,"#a6b5bd");
+  for(const y of [top[2]+.012,top[2]+.19]){
+    for(const z of [-.115,.115])p(-.385,y,z,.255,.025,.025,"#a9b8bf");
+    for(const x of [-.50,-.27])p(x,y,0,.025,.025,.24,"#a9b8bf");
+  }
+  // Five molded hats rest on the board, with the small case behind them.
+  caseBox(0,top[3],.136,.38,.19,.13,"#393a3c");
+  p(0,top[3]+.16,.067,.25,.022,.016,"#d8ab2e");
+  const hat=storageHelmetMeshes ||= makeStorageHelmetMeshes();
+  const helmetColors=["#2878c7","#2e79c2","#3183ce","#236eaf","#2e80c5"];
+  [-.436,-.218,0,.218,.436].forEach((x,i)=>{
+    const pt=localPos(o,x*sx,top[3]*sy,-.066*sz);
+    const m=modelMatrix(...pt,.91*sx,.91*sy,.91*sz,o.yaw+[.06,-.06,.025,-.04,.05][i]);
+    drawMesh(hat.shell,m,helmetColors[i],false);drawMesh(hat.rim,m,"#266791",false);
+    drawMesh(hat.band,m,"#384347",false);drawMesh(hat.web,m,"#8f9da2",false);
+  });
+  // Three white rolls, with a real through core rather than a dark painted circle.
+  [-.335,0,.335].forEach((x,i)=>drawStorageRoll(o,x*sx,(top[4]+.082)*sy,0,.124*sx,.164*sy,["#eceee8","#f1f3ed","#e1e4df"][i]));
+}
+
 function renderObject(o){
+  if(o.id==="pump-hose-rack"){renderPumpHoseRack(o);return;}
+  if(o.id==="pump-blue-rack"){renderPumpStorageRack(o);return;}
   const c=o.color||"#87949a",dark="#3b4a55",metal="#78868b",top="#c0c4bc";
   if(o.type==="shelf"){
     const heavyRack=o.id==="tool-rack-3"||o.id==="tool-rack-2";
@@ -1944,9 +2166,9 @@ function renderObject(o){
     const xL=-o.w/2+post/2, xR=o.w/2-post/2;
     const zB=-o.d/2+post/2, zF=o.d/2-post/2;
     const innerW=o.w-post, innerD=o.d-post;
-    const frame=heavyRack?"#f1f2ee":"#30363b", frameHi=heavyRack?"#fafbf8":"#454d53", deck=heavyRack?"#f4f5f1":"#9da7ac", deckEdge=heavyRack?"#dfe3df":"#c1c8cb", foot=heavyRack?"#cfd5d2":"#1e2327";
-    const slotColor=heavyRack?"#b9c0bd":"#171e22";
-    const braceColor=heavyRack?"#ecefe9":"#69737a";
+    const frame=heavyRack?"#efbb12":"#30363b", frameHi=heavyRack?"#282b2d":"#454d53", deck=heavyRack?"#e8b91b":"#9da7ac", deckEdge=heavyRack?"#d29b0a":"#c1c8cb", foot=heavyRack?"#42474a":"#1e2327";
+    const slotColor=heavyRack?"#111416":"#171e22";
+    const braceColor=heavyRack?"#292e30":"#69737a";
     const addFrame=(beamYs,skipFrontBeamYs=[])=>{
       if(heavyRack){
         const basePadW=Math.min(.13,o.w*.12),basePadD=Math.min(.13,o.d*.22);
@@ -2008,21 +2230,21 @@ function renderObject(o){
       }
     };
     const addCase=(x,y,z,w,h,d,color,tag)=>{
-      const lid=color==="#343a40"?"#555e64":(color==="#4b5d70"?"#71849a":"#747d78");
+      const lid=heavyRack?shelfTint(color,1.13):(color==="#343a40"?"#555e64":(color==="#4b5d70"?"#71849a":"#747d78"));
       part(o,x,y,z,w,h,d,color);
       part(o,x,y+h/2+.010,z,w*(heavyRack?1.015:1.025),heavyRack?.020:.024,d*(heavyRack?1.015:1.025),lid);
       const front=z-d/2-(heavyRack?.003:.009);
       if(heavyRack){
         // Cleaner molded storage box details for the upper shelves.
-        part(o,x,y-h/2-.004,z,w*.97,.008,d*.94,"#cad0cc");
-        part(o,x,y+h/2-.006,z,w*.93,.004,d*.88,"#d8dcd8");
+        part(o,x,y-h/2-.004,z,w*.92,.008,d*.87,shelfTint(color,.78));
+        part(o,x,y+h/2-.006,z,w*.93,.004,d*.88,shelfTint(color,.90));
         part(o,x,y+.016,front-.001,Math.min(.19,w*.60),.052,.010,"#d3dad9");
         part(o,x,y+.016,front-.006,Math.min(.12,w*.38),.028,.006,tag);
         part(o,x,y-.024,front-.008,Math.min(.10,w*.28),.026,.012,"#252d31");
         part(o,x,y-.024,front-.014,Math.min(.060,w*.18),.010,.006,"#bac3c4");
         for(const side of [-1,1]){
           part(o,x+side*(w*.41),y+.004,front-.008,.014,.056,.010,"#bcc5c7");
-          part(o,x+side*(w*.34),y+.010,z,.008,h*.72,d*.72,"#6c777d");
+          part(o,x+side*(w*.34),y+.010,front-.008,.009,h*.72,.012,shelfTint(color,1.15));
         }
       }else{
         // Front label, recessed pull and two metal latches on the storage case.
@@ -2035,164 +2257,41 @@ function renderObject(o){
     };
 
     if(o.id==="tool-rack-3"){
-      // 1号架：200 × 50 × 250 cm，六层。图纸分层高度按外形总高250 cm等比例落位。
+      // Existing 200 × 50 × 250 cm rack, unchanged position and shelf heights.
+      // Six rows from the floor to the top are arranged as in the current lab.
       const shelfYs=[.451,.902,1.354,1.880,2.181];
-      addFrame([.10,.451,.902,1.354,1.880,2.181]);
+      addFrame([.10,...shelfYs],[.10]);
       shelfYs.forEach(addDeck);
-
-      const addHorizontalCylinder=(x,z,length,radius,bodyColor)=>{
-        // The larger end caps share the rack's floor as their lower tangent.
-        const y=radius*1.14, axial=(cx,r,len,c)=>part(o,cx,y,z,r,len,r,c,Math.PI/2,0,"cylinder",Math.PI/2);
-        axial(x,radius,length*.76,bodyColor);
-        axial(x+length*.385,radius*1.14,.046,"#87979b");
-        axial(x-length*.385,radius*1.14,.047,"#67787f");
-        axial(x-length*.419,radius*.62,.048,"#9daaad");
-        axial(x-length*.457,radius*.38,.053,"#bbc5c5");
-        axial(x-length*.490,radius*.46,.019,"#77898e");
-        // The two capped ports stand on the cylinder housing.
-        for(const s of [-1,1]){
-          const px=x+s*length*.27;
-          part(o,px,y+radius+.002,z,.020,.012,.020,"#66777c",0,0,"cylinder");
-          part(o,px,y+radius+.012,z,.012,.008,.012,"#afbab7",0,0,"cylinder");
-        }
+      const blue="#126db2",deepBlue="#16478c",yellow="#eac315",black="#272b2e";
+      const addBox=(x,baseY,w,h,d,color,z=0)=>{
+        const bodyH=h-.028;
+        addCase(x,baseY+.008+bodyH/2,z,w,bodyH,d,color,shelfTint(color,1.12));
       };
-      addHorizontalCylinder(-.48,.016,.78,.075,"#6d7d84");
-      addHorizontalCylinder(.42,-.087,.62,.060,"#71858b");
-      // The representative manifold rests on the floor beside the cylinders.
-      const manifoldZ=.115;
-      part(o,.80,.096,manifoldZ,.30,.192,.163,"#68777d");
-      for(let i=0;i<4;i++){
-        const px=.69+i*.073;
-        for(const dz of [-.039,.039]){
-          part(o,px,.198,manifoldZ+dz,.022,.016,.022,"#8b8880",0,0,"cylinder");
-          part(o,px,.211,manifoldZ+dz,.014,.014,.014,"#bca671",0,0,"cylinder");
-          part(o,px,.219,manifoldZ+dz,.007,.006,.007,"#31393c",0,0,"cylinder");
-        }
-      };
-
-      const addLabeledCase=(x,baseY,w,h,d,color,label)=>{
-        const tagColor=label.includes("收纳箱")?"#c3ad78":(label.includes("预留")?"#8d9ca0":"#a8b5b8");
-        const bodyH=Math.max(.08,h-.024); // lid is included in the specified outside height
-        addCase(x,baseY+bodyH/2,0,w,bodyH,d,color,tagColor);
-      };
-
-      [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,shelfYs[0]+.028,.42,.33,.46,
-          ["#53636b","#596c72","#485a62","#626e72"][i],
-          ["配件 A","配件 B","配件 C","配件 D"][i]));
-
-      [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,shelfYs[1]+.028,.42,.33,.46,
-          ["#59665f","#52616b","#69715f","#4d5e68"][i],
-          ["收纳箱1","收纳箱2","收纳箱3","收纳箱4"][i]));
-
-      addLabeledCase(-.78,shelfYs[2]+.028,.38,.29,.46,"#c0a66b","收纳箱5");
-      addLabeledCase(-.37,shelfYs[2]+.028,.38,.29,.46,"#758b8d","电子元件");
-      const addGridBox=(x,baseY)=>{
-        part(o,x,baseY+.08,0,.34,.16,.46,"#647176");
-        part(o,x,baseY+.166,-.01,.35,.014,.47,"#879398");
-        const front=-.46/2-.012;
-        for(let ix=0;ix<5;ix++)part(o,x-.135+ix*.067,baseY+.08,front,.006,.125,.008,"#aeb8b8");
-        for(let iy=0;iy<3;iy++)part(o,x,baseY+.035+iy*.043,front,.31,.006,.008,"#aeb8b8");
-        part(o,x,baseY+.08,front-.003,.10,.025,.008,"#d1d8d7");
-      };
-      addGridBox(.02,shelfYs[2]+.020);
-      addGridBox(.02,shelfYs[2]+.020+.173);
-      // Replace the old shared instrument block in renderObject() / tool-rack-3.
-      // The fixed dimensions below are display-proxy proportions within the old X/Z
-      // envelope, not measured instrument dimensions. No brands or operating values.
-      const instrumentDeckTop=shelfYs[2]+.020; // heavy addDeck: center +.010, thickness .020
-      const instrumentFootH=.018;
-      const instrumentFront=-.214;
-      const panelPart=(x,y,z,w,h,d,color,shape="box")=>
-        part(o,x,y,z,w,h,d,color,shape==="cylinder"?Math.PI/2:0,0,shape);
-      const feet=({x,w})=>{
-        const footX=w/2-.042,footZ=.155;
-        for(const dx of [-footX,footX])for(const z of [-footZ,footZ]){
-          // Deck board extends in rack-local z to +/-0.202 m; every foot lies fully on it.
-          part(o,x+dx,instrumentDeckTop+instrumentFootH/2,z,.038,instrumentFootH,.043,"#262a2a");
-        }
-      };
-      const enclosure=({x,w,h,faceColor,coverColor,screenCut})=>{
-        const y=instrumentDeckTop+instrumentFootH+h/2;
-        feet({x,w});
-        part(o,x,y,0,w,h,-2*instrumentFront,coverColor);
-        const l=x-(w-.012)/2,r=x+(w-.012)/2,b=y-(h-.014)/2,t=y+(h-.014)/2;
-        const insetFace=(x0,x1,y0,y1)=>{
-          part(o,(x0+x1)/2,(y0+y1)/2,instrumentFront-.003,x1-x0,y1-y0,.013,faceColor);
-        };
-        if(screenCut){
-          // Build around an actual opening instead of covering it with a solid face slab.
-          const [x0,x1,dy0,dy1]=screenCut,y0=y+dy0,y1=y+dy1;
-          insetFace(l,x0,b,t);insetFace(x1,r,b,t);
-          insetFace(x0,x1,b,y0);insetFace(x0,x1,y1,t);
-        }else insetFace(l,r,b,t);
-        part(o,x,y+h/2-.021,instrumentFront-.008,w-.038,.006,.010,"#d3d7d3");
-        const side=x+w/2+.001;
-        // Shallow side vents, connected to the body; no graphic overlays.
-        for(let i=0;i<5;i++)
-          part(o,side,y+h*.17-i*.014,.058,.004,.003,.123,"#636d70");
-        return {x,y,w,h,front:instrumentFront-.011};
-      };
-      const inputJack=(x,y,front,outer,insulator,opening)=>{
-        panelPart(x,y,front,.018,.009,.018,outer,"cylinder");
-        panelPart(x,y,front-.006,.012,.004,.012,insulator,"cylinder");
-        panelPart(x,y,front-.009,.0055,.003,.0055,opening,"cylinder");
-      };
-      // Scope: independent enclosure, anti-glare grille, soft keys, input collars.
-      const scopeUnit=enclosure({x:.435,w:.286,h:.214,faceColor:"#b9c1bf",coverColor:"#889497",
-        screenCut:[.318,.490,-.032,.070]});
-      const sy=scopeUnit.y,sf=scopeUnit.front;
-      const screenBezel=(x0,x1,dy0,dy1)=>
-        panelPart((x0+x1)/2,sy+(dy0+dy1)/2,sf-.001,x1-x0,dy1-dy0,.020,"#334047");
-      screenBezel(.305,.318,-.044,.082);screenBezel(.490,.503,-.044,.082);
-      screenBezel(.318,.490,-.044,-.032);screenBezel(.318,.490,.070,.082);
-      // The screen sits 15 mm behind the front lip of this display proxy (no physical claim).
-      const scopeGlassZ=instrumentFront-.003;
-      panelPart(.404,sy+.019,scopeGlassZ,.169,.099,.006,"#25383f");
-      // A faint idle graticule makes the scope legible without suggesting a measurement.
-      for(let j=-3;j<=3;j++)panelPart(.404+j*.020,sy+.019,scopeGlassZ-.003,.0009,.082,.0015,"#3c535b");
-      for(let j=-2;j<=2;j++)panelPart(.404,sy+.019+j*.016,scopeGlassZ-.003,.137,.0009,.0015,"#3c535b");
-      for(let j=0;j<4;j++)panelPart(.520,sy+.050-j*.024,sf-.004,.018,.012,.009,"#647475");
-      panelPart(.548,sy+.032,sf-.004,.028,.012,.028,"#566268","cylinder");
-      panelPart(.548,sy+.032,sf-.012,.020,.006,.020,"#303d43","cylinder");
-      panelPart(.337,sy-.071,sf-.004,.020,.013,.009,"#71827c");
-      inputJack(.387,sy-.070,sf-.006,"#9ea8a6","#6b7267","#2a3538");
-      inputJack(.429,sy-.070,sf-.006,"#9ea8a6","#606e76","#2a3538");
-      inputJack(.471,sy-.070,sf-.006,"#9ea8a6","#586a62","#2a3538");
-      // DC supply: its own shorter enclosure, inset display windows and binding posts.
-      const supplyUnit=enclosure({x:.742,w:.278,h:.188,faceColor:"#afb7b3",coverColor:"#7c898d"});
-      const py=supplyUnit.y,pf=supplyUnit.front;
-      panelPart(.704,py+.040,pf,.159,.061,.014,"#39464a");
-      for(const x of [.664,.743]){
-        panelPart(x,py+.040,pf-.007,.066,.041,.005,"#243539");
-        panelPart(x,py+.041,pf-.010,.057,.030,.003,"#43554b");
-      }
-      for(const y of [py+.037,py-.009]){
-        panelPart(.837,y,pf-.004,.030,.014,.030,"#556068","cylinder");
-        panelPart(.837,y,pf-.013,.023,.008,.023,"#334045","cylinder");
-        panelPart(.837,y+.007,pf-.018,.003,.009,.002,"#a8afac");
-      }
-      panelPart(.632,py-.041,pf-.003,.015,.024,.008,"#4b5657");
-      inputJack(.684,py-.052,pf-.007,"#846159","#a05b4f","#342d2c");
-      inputJack(.731,py-.052,pf-.007,"#68776b","#54806b","#263a32");
-      inputJack(.778,py-.052,pf-.007,"#565b5a","#363d3e","#20272a");
-
-      [-.75,-.25,.25,.75].forEach((x,i)=>
-        addLabeledCase(x,shelfYs[3]+.028,.385,.23,.46,
-          ["#59646a","#6b756f","#4e6069","#68726b"][i],"预留箱"+(i+1)));
-
-      [-.78,-.40,-.02].forEach((x,i)=>
-        addLabeledCase(x,shelfYs[4]+.028,.335,.21,.45,
-          ["#5a666b","#68746e","#4e5e67"][i],"顶部预留"+(i+1)));
-      // The existing rope bundle rests on the board; consecutive torus cross-sections are tangent.
-      [0,1,2].map(i=>shelfYs[4]+.020+.032+.064*i).forEach(y=>
-        part(o,.58,y,0,.645,.20,.46,"#8a795f",0,0,"ropeCoil"));
-
-      // Rear X-bracing is kept behind the storage boxes, with no central divider.
-      part(o,0,1.27,zF-.012,innerW*.94,.018,.018,"#69737a",0,0,.16);
-      part(o,0,1.27,zF-.012,innerW*.94,.018,.018,"#69737a",0,0,-.16);
-
+      // The bottom row is supported by the floor, not by an absent board.
+      addBox(.641,0,.55,.315,.435,black);
+      addBox(.025,0,.59,.325,.435,"#2d3134");
+      addBox(-.664,0,.48,.302,.435,blue);
+      // Existing tier dimensions, with the blue and yellow box rows restored.
+      [.75,.25,-.25,-.75].forEach((x,i)=>addBox(x,shelfYs[0]+.020,.42,.33,.46,
+        [deepBlue,"#1b4e97","#164487","#2052a0"][i]));
+      [.75,.25,-.25,-.75].forEach((x,i)=>addBox(x,shelfYs[1]+.020,.42,.33,.46,
+        [yellow,"#f0c51b","#e8bf11","#f1c921"][i]));
+      const middle=shelfYs[2]+.020;
+      // Local +X is the left side when viewing the working face (-Z).
+      addBox(.448,middle,.37,.29,.43,blue);
+      addBox(.025,middle,.34,.16,.43,"#0d69ac");
+      addBox(.025,middle+.160,.34,.16,.43,"#217db9");
+      addBox(-.564,middle,.70,.34,.44,black);
+      // Soft cable bundle at the outside end of the same board, resting on it.
+      for(let i=0;i<3;i++)part(o,.825,middle+.014+.02784*i,.015,.20,.087,.25,"#272b2f",0,0,"ropeCoil");
+      [.75,.25,-.25,-.75].forEach((x,i)=>addBox(x,shelfYs[3]+.020,.385,.23,.46,
+        ["#edc321",yellow,"#f1c619","#e0b915"][i]));
+      const top=shelfYs[4]+.020;
+      [[.735,.355],[.26,.37],[-.21,.37],[-.70,.46]].forEach(([x,w],i)=>
+        addBox(x,top,w,.21,.45,[blue,"#1a79bb","#086cb1","#1776b5"][i]));
+      // Rear bracing stays behind the cases.
+      part(o,0,1.27,zF-.012,innerW*.94,.018,.018,braceColor,0,0,"box",.16);
+      part(o,0,1.27,zF-.012,innerW*.94,.018,.018,braceColor,0,0,"box",-.16);
     }else if(o.id==="tool-rack-2"){
       // 2号架：120 × 50 × 250 cm，六层；底部三层分格，中部120 × 80 cm洞洞板，顶部两层箱体。
       const levelDecks=[.226,.602,.977,1.805,2.180];
@@ -2211,10 +2310,10 @@ function renderObject(o){
         const frontWallZ=-d/2+.006;
         // One-piece-looking molded tray: bottom, rear wall, side walls and a low front retaining lip.
         part(o,x,baseY+.010,0,w-.008,.020,d-.008,body);
-        part(o,x,y,d/2-.008,w-.008,h-.008,.016,"#4d575d");
-        part(o,x-w/2+.008,y,0,.016,h-.008,d-.028,"#68737a");
-        part(o,x+w/2-.008,y,0,.016,h-.008,d-.028,"#68737a");
-        part(o,x,baseY+.044,frontWallZ,w-.008,.076,.012,"#59666d");
+        part(o,x,y,d/2-.008,w-.008,h-.008,.016,"#737d80");
+        part(o,x-w/2+.008,y,0,.016,h-.008,d-.028,"#8b9495");
+        part(o,x+w/2-.008,y,0,.016,h-.008,d-.028,"#8b9495");
+        part(o,x,baseY+.044,frontWallZ,w-.008,.076,.012,"#788487");
         // Front identification plate and recessed pull slot.
         part(o,x,baseY+.046,frontWallZ-.008,w*.50,.026,.006,label);
         part(o,x,baseY+.046,frontWallZ-.012,w*.19,.008,.004,"#303a40");
@@ -2234,7 +2333,7 @@ function renderObject(o){
       ];
       binRows.forEach((row,ri)=>binXs.forEach((x,i)=>
         addOpenBin(x,row.base,binWidth,.14,binDepth,
-          ["#515d64","#5b666d","#46545b","#59646b"][i],
+          ["#858c8d","#798183","#92999a","#798487"][i],
           ["#c1a66b","#9eabb0","#b6bdc0","#9da8ad"][i],row.label[i].startsWith("预留"))));
 
       // 120 × 80 cm perforated tool board.
@@ -2243,10 +2342,10 @@ function renderObject(o){
       const boardCenter=localPos(o,0,boardY,boardZ);
       storagePegboardMesh ||= makeStoragePegboard();
       drawMesh(storagePegboardMesh,modelMatrix(boardCenter[0],boardCenter[1],boardCenter[2],
-        innerW-.045,boardH,.026,o.yaw),"#41494f",false);
-      part(o,0,boardTop+.015,boardZ-.002,innerW-.025,.020,.022,"#576169");
+        innerW-.045,boardH,.026,o.yaw),"#d35c30",false);
+      part(o,0,boardTop+.015,boardZ-.002,innerW-.025,.020,.022,"#ad4626");
       for(const x of [-innerW*.47,innerW*.47])
-        part(o,x,boardY,boardZ-.003,.018,boardH+.02,.018,"#576169");
+        part(o,x,boardY,boardZ-.003,.018,boardH+.02,.018,"#ad4626");
 
       const boardFace=boardZ-.013, toolFront=boardFace-.047;
       const toolSteel="#aab6ba", grindSteel="#d2d9d8", darkSteel="#47565b", hookSteel="#88999e";
@@ -2429,15 +2528,54 @@ function renderObject(o){
         for(const i of [.062,.068,.074,.080,.086])axisX(i,i+.002,.019,hookSteel);
         fork(x-.024,y+.025,z,.031);
       };
-      addScrewdriver(-.47,1.10,"#b36b37");
-      addScrewdriver(-.33,1.10,"#41667e");
-      addScrewdriver(-.19,1.10,"#b67e40");
-      addScrewdriver(-.05,1.10,"#4b7060");
-      addWrench(.13,1.10);
-      addHammer(.29,1.08);
-      addPliers(.43,1.08,"#456e5e");
-      // Same board and column: shift only the drill upwards, away from screwdrivers.
-      addDrill(-.40,1.408);
+      // Use the real board holes and supporting hooks for every hanging tool.
+      const addSmallWrench=(x,y,s)=>{
+        const z=toolFront,pt=localPos(o,x,y+.302*s,z);
+        drawMesh(toolMesh.wrench,modelMatrix(...pt,s,s,s,o.yaw,0,Math.PI),toolSteel,false);
+        const ringPos=localPos(o,x,y+.277*s,z);
+        drawMesh(toolMesh.ring,modelMatrix(...ringPos,s,s,s,o.yaw),grindSteel,false);
+        hook(x,y+.2845*s,z);
+      };
+      // Upper-left horizontal mallet, top-mounted small open spanners,
+      // central two vertical large wrenches and right-side insulated pliers.
+      const hz=toolFront-.01;
+      rodOnBoard([.275,1.682,hz],[.47,1.682,hz],.012,"#806f5b");
+      part(o,.49,1.682,hz,.065,.090,.056,"#303437");
+      fork(.38,1.672,hz,.031);
+      addSmallWrench(.22,1.58,.52);
+      addSmallWrench(.09,1.60,.46);
+      addSmallWrench(-.04,1.60,.48);
+      addWrench(.17,1.285);
+      addWrench(.035,1.285);
+      addPliers(-.40,1.395,"#d2b540");
+      addPliers(-.25,1.39,"#b8533e");
+      // A visible graduated row of smaller ring/open-end tools under the larger ones.
+      for(let i=0;i<8;i++)addSmallWrench(.455-i*.106,1.095,.38+.028*(i%4));
+      addScrewdriver(-.46,1.075,"#2b6292");
+      addScrewdriver(-.355,1.075,"#c44838");
+
+      // Work surface accessories sit on the actual board, with 3D open grid baskets.
+      const workY=levelDecks[2]+.020;
+      const basket=(x,z,w,d,h)=>{
+        const white="#e1e6e3",light="#cdd7d5";
+        part(o,x,workY+.006,z,w,.012,d,light);
+        for(const xx of [x-w/2+.006,x+w/2-.006]){
+          for(let j=0;j<5;j++)part(o,xx,workY+h*.52,z-d*.4+j*d*.2,.009,h-.014,.010,white);
+          for(let j=0;j<3;j++)part(o,xx,workY+.019+j*(h-.027)/2,z,.012,.009,d,white);
+        }
+        for(const zz of [z-d/2+.006,z+d/2-.006]){
+          for(let j=0;j<6;j++)part(o,x-w*.4+j*w*.16,workY+h*.52,zz,.009,h-.014,.010,white);
+          for(let j=0;j<3;j++)part(o,x,workY+.019+j*(h-.027)/2,zz,w,.009,.012,white);
+        }
+      };
+      basket(.425,-.044,.184,.25,.083);
+      basket(.212,-.044,.19,.25,.086);
+      drawStorageRoll(o,.012,workY+.085,-.08,.085,.20,"#e7eae5",Math.PI/2);
+      part(o,-.215,workY+.021,-.115,.16,.042,.116,"#41494f");
+      part(o,-.215,workY+.045,-.115,.16,.009,.116,"#58636a");
+      rodOnBoard([-.46,workY+.015,-.090],[-.29,workY+.015,-.090],.005,"#b2bdbd");
+      rodOnBoard([-.46,workY+.018,-.140],[-.40,workY+.018,-.140],.012,"#2b5984");
+      rodOnBoard([-.40,workY+.018,-.140],[-.27,workY+.018,-.140],.004,grindSteel);
 
       // Level 5 and 6: three storage cases per row. Overall depth is limited by the 434 mm clear rack depth.
       const topCaseDepth=Math.min(.414,innerD-.020);
@@ -2452,76 +2590,10 @@ function renderObject(o){
       // The boxes sit directly on the deck; their outside heights include the lid and clear the next beam.
       [-.40,0,.40].forEach((x,i)=>
         addTopCase(x,1.825,["收纳箱6","收纳箱7","收纳箱8"][i],
-          ["#59615c","#343a40","#4b5d70"][i],.28));
+          ["#116bad","#1776b7","#105a98"][i],.28));
       [-.40,0,.40].forEach((x,i)=>
         addTopCase(x,2.200,["低频箱1","低频箱2","预留箱"][i],
-          ["#343a40","#4b5d70","#59615c"][i],.23));
-
-    }else if(o.id==="tool-rack-1"){
-      // 3号架：100 × 50 × 200 cm，五层；50 cm沿墙，100 cm向室内，正面朝向室内。
-      const ppeDecks=[.40,.80,1.20,1.60];
-      addFrame([.10,.40,.80,1.20,1.60,1.96]);
-      ppeDecks.forEach(addDeck);
-
-      // Both rows use the true deck face, not a text/measurement anchor.
-      const addHelmet=(x,z,baseY,color,yawOffset=0,tilt=0)=>{
-        const [wx,wy,wz]=localPos(o,x,baseY,z);
-        const hat=storageHelmetMeshes ||= makeStorageHelmetMeshes();
-        if(tilt&&hat.sideRestY===undefined){
-          const c=Math.cos(tilt),s=Math.sin(tilt);
-          let low=Infinity;
-          for(const mesh of [hat.shell,hat.rim,hat.band,hat.web])for(let i=1;i<mesh.positions.length;i+=3)
-            low=Math.min(low,c*mesh.positions[i]-s*mesh.positions[i+1]);
-          hat.sideRestY=low;
-        }
-        const model=modelMatrix(wx,wy-(tilt?hat.sideRestY:0),wz,1,1,1,(o.yaw||0)+yawOffset,tilt);
-        drawMesh(hat.shell,model,color,false);
-        drawMesh(hat.rim,model,"#266791",false);
-        drawMesh(hat.band,model,"#384347",false);
-        drawMesh(hat.web,model,"#8f9da2",false);
-        const piece=(dx,dy,dz,w,h,d,c)=>drawMesh(cube,mul(model,modelMatrix(dx,dy,dz,w,h,d)),c);
-        // Interior snap tabs and two-color rear adjuster, all above the shelf surface.
-        for(const x of [-.078,.078])for(const z of [-.042,.047])
-          piece(x,.053,z,.012,.021,.018,"#53676d");
-        piece(0,.037,.111,.044,.022,.017,"#303a40");
-        piece(0,.039,.121,.024,.012,.006,"#5c6d73");
-      };
-
-
-      const paperBase=.416;
-      // Viewed from the working face (-Z in rack coordinates), +X is to the left.
-      // Keep the right half visibly free instead of carrying the stack across the split.
-      part(o,.115,paperBase+.010,0,.220,.020,.70,"#e8e9e4");
-      part(o,.117,paperBase+.023,.015,.214,.006,.677,"#d0d8d2");
-      part(o,.115,paperBase+.029,.005,.216,.006,.686,"#f0f1ec");
-      part(o,.118,paperBase+.034,.019,.212,.005,.664,"#d7ddd9");
-
-      const addPPEPackage=(x,z,baseY,w,h,d,body,lid,label)=>{
-        part(o,x,baseY+h/2,z,w,h,d,body);
-        part(o,x,baseY+h-.012,z,w*1.02,.020,d*1.02,lid);
-        const front=z-d/2-.012;
-        part(o,x,baseY+h*.58,front,w*.72,.052,.012,label);
-        part(o,x,baseY+h*.58,front-.008,w*.48,.010,.008,"#39444a");
-      };
-      addPPEPackage(-.115,-.235,ppeDecks[1]+.016,.225,.22,.38,"#dfe5e4","#c7d0d1","#7099a7");
-      addPPEPackage(.115,-.235,ppeDecks[1]+.016,.225,.22,.38,"#d6c49c","#b8a77c","#718b70");
-      // One generic folded-bag silhouette within the original display footprint.
-      part(o,0,ppeDecks[1]+.016+.0175,.245,.332,.035,.30,"#2c3538");
-      part(o,-.008,.8545,.25,.316,.012,.278,"#1d2528");
-      part(o,.006,.8645,.235,.304,.013,.252,"#344044");
-      part(o,.020,.8735,.254,.245,.009,.194,"#283235",0,0,"box",.06);
-      part(o,.008,.8765,.137,.187,.005,.012,"#506066");
-
-      [-.125,.125].forEach((x,i)=>[-.16,.16].forEach((z,j)=>
-        addHelmet(x,z,ppeDecks[2]+.016,["#2878c7","#2e79c2","#3183ce","#236eaf"][i*2+j],[-.09,.12,.12,-.09][i*2+j])));
-
-      [-.125,.125].forEach((x,i)=>[-.30,0,.30].forEach((z,j)=>{
-        // One reserve cap rests upside down on its crown to show the suspension.
-        const onBack=i===0&&j===0;
-        addHelmet(x,onBack?-.313:z,ppeDecks[3]+.016,
-          ["#2878c7","#2e79c2","#3183ce","#236eaf","#2b78ba","#2e80c5"][i*3+j],
-          onBack?0:[-.08,0,.08,.08,0,-.08][i*3+j],onBack?Math.PI*1.055:0);
-      }));
+          ["#777f82","#82898b","#737c7e"][i],.23));
 
     }else{
       // Generic shelf fallback for user-added storage racks.
@@ -3136,17 +3208,10 @@ function drawRackScreenAnnotations(ctx,o,r,drawArrow,allowOverflow=true){
     const widthB=localPos(o,o.w/2+planGap,o.h+.18, o.d/2);
     const widthBaseA=localPos(o,o.w/2,o.h+.02,-o.d/2);
     const widthBaseB=localPos(o,o.w/2,o.h+.02, o.d/2);
-    if(o.id==="tool-rack-1"){
-      drawOverallPlanDimension(lengthA,lengthB,lengthBaseA,lengthBaseB,
-        '总宽 Y  '+o.w.toFixed(2)+' m','#f0bd65');
-      drawOverallPlanDimension(widthA,widthB,widthBaseA,widthBaseB,
-        '总长 X  '+o.d.toFixed(2)+' m','#54d8c2');
-    }else{
-      drawOverallPlanDimension(lengthA,lengthB,lengthBaseA,lengthBaseB,
-        '总长 X  '+o.w.toFixed(2)+' m','#54d8c2');
-      drawOverallPlanDimension(widthA,widthB,widthBaseA,widthBaseB,
-        '总宽 Y  '+o.d.toFixed(2)+' m','#f0bd65');
-    }
+    drawOverallPlanDimension(lengthA,lengthB,lengthBaseA,lengthBaseB,
+      '总长 X  '+o.w.toFixed(2)+' m','#54d8c2');
+    drawOverallPlanDimension(widthA,widthB,widthBaseA,widthBaseB,
+      '总宽 Y  '+o.d.toFixed(2)+' m','#f0bd65');
 
     const dimLineX=clamp(heightEdge+hSign*14,8,vw-8);
     const perTierTextX=clamp(dimLineX+hSign*49,55,vw-55);
@@ -3596,9 +3661,11 @@ function readRackLayerFunctions(o){
     || !Number.isFinite(Number(o.rackLayerCatalogVersion));
   return defs.map((d,i)=>{
     const current=previous[i]||{};
-    const legacyName="第"+(i+1)+"层";
-    const name=(typeof current.name==="string" && (!oldPublic || current.name!==legacyName))?current.name:d.name;
-    const purpose=(typeof current.purpose==="string" && (!oldPublic || current.purpose!==oldPublicRackPurposes[o.id]))?current.purpose:d.purpose;
+    const legacyName="第"+(i+1)+"层", previousDefault=previousRackLayers[o.id]?.[i];
+    const oldName=oldPublic&&(current.name===legacyName||current.name===previousDefault?.[0]);
+    const oldPurpose=oldPublic&&(current.purpose===oldPublicRackPurposes[o.id]||current.purpose===previousDefault?.[1]);
+    const name=(typeof current.name==="string"&&!oldName)?current.name:d.name;
+    const purpose=(typeof current.purpose==="string"&&!oldPurpose)?current.purpose:d.purpose;
     return {name,purpose,y:d.y};
   });
 }
@@ -3611,7 +3678,8 @@ function ensureRackLayerFunctions(o){
 function rackLayerBoundaryYs(o){
   if(o.id==="tool-rack-3")return [.451,.902,1.354,1.880,2.181,2.50];
   if(o.id==="tool-rack-2")return [.226,.602,.977,1.805,2.180,2.50];
-  if(o.id==="tool-rack-1")return [.40,.80,1.20,1.60,2.00];
+  if(o.id==="pump-hose-rack")return [.62,1.18,1.74];
+  if(o.id==="pump-blue-rack")return [.52,.92,1.32,1.79,2.00];
   return [];
 }
 function rackLayerHeightIntervals(o){
@@ -3631,12 +3699,12 @@ function rackLayerHeightIntervals(o){
     {name:"第5层",lo:1.861,hi:2.180},
     {name:"第6层",lo:2.236,hi:2.50}
   ];
-  if(o.id==="tool-rack-1")return [
-    {name:"第1层",lo:0,hi:.40},
-    {name:"第2层",lo:.40,hi:.80},
-    {name:"第3层",lo:.80,hi:1.20},
-    {name:"第4层",lo:1.20,hi:1.60},
-    {name:"第5层",lo:1.60,hi:2.00}
+  if(o.id==="pump-hose-rack")return [
+    {name:"下层",lo:0,hi:.62},{name:"中层",lo:.62,hi:1.18},{name:"上层",lo:1.18,hi:1.74}
+  ];
+  if(o.id==="pump-blue-rack")return [
+    {name:"第1层",lo:.152,hi:.499},{name:"第2层",lo:.552,hi:.899},
+    {name:"第3层",lo:.952,hi:1.299},{name:"第4层",lo:1.352,hi:1.769},{name:"第5层",lo:1.822,hi:2}
   ];
   return [];
 }
@@ -4116,7 +4184,7 @@ $("#resetBtn").addEventListener("click",()=>{
   $("#roomSizeChip").textContent=room.w.toFixed(2)+" m × "+room.d.toFixed(2)+" m";
   camera={yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1,0]};showToast("已恢复原始布局");
 });
-function snapshot(){return {app:"LABSPACE",version:"public-v2",coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the corner of the doorway wall and the right wall; plan X points from the doorway wall towards the rear wall, plan Y from the right wall towards the left wall, and Z is vertical. x/z retain the plan X/Y coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
+function snapshot(){return {app:"LABSPACE",version:"public-v2",storageLayoutRevision:2,coordinateSystem:"lower-left-floor-corner",coordinateDescription:"O is the corner of the doorway wall and the right wall; plan X points from the doorway wall towards the rear wall, plan Y from the right wall towards the left wall, and Z is vertical. x/z retain the plan X/Y coordinates in metres.",savedAt:new Date().toISOString(),room,objects,selectedId,selectedIds};}
 function saveLocal(){
   try{localStorage.setItem("labspace-public-layout-v1",JSON.stringify(snapshot()));showToast("布局已保存到本机浏览器");}
   catch(e){showToast("本地保存失败，请导出 JSON 备份");}
@@ -4185,10 +4253,6 @@ const legacyObjectValues = {
     "z": 0.0,
     "w": 0.4
   },
-  "tool-rack-1": {
-    "x": 0.5,
-    "z": 6.5
-  },
   "tool-rack-2": {
     "x": 0.5,
     "z": 5.75
@@ -4219,7 +4283,7 @@ function migratePublicV1(data){
 }
 function normalizeLayoutObjects(rawObjects, roomInfo, coordinateSystem){
   const legacy=coordinateSystem!=="lower-left-floor-corner";
-  const obsoleteIds=new Set(["left-long-shelf"]);
+  const obsoleteIds=new Set(["left-long-shelf","tool-rack-1"]);
   return rawObjects.filter(raw=>!obsoleteIds.has(raw.id)).map(raw=>{
     const item={...raw};
     if(legacy){
@@ -4273,6 +4337,12 @@ try{
       const data=migratePublicV1(raw);
       room={...room,...data.room};
       objects=normalizeLayoutObjects(data.objects,room,data.coordinateSystem);
+      // Upgrade an old saved layout once; retain every other user edit or custom object.
+      if(Number(data.storageLayoutRevision||0)<2){
+        const ids=new Set(objects.map(o=>o.id));
+        const appeared=initialObjects.filter(o=>["pump-hose-rack","pump-blue-rack"].includes(o.id)&&!ids.has(o.id));
+        objects.push(...appeared.map(o=>normalizeObjectModelVariant({...structuredClone(o),visible:true})));
+      }
     }
   }
 }catch(e){}

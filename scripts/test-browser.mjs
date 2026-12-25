@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const mod=process.env.LABSPACE_PLAYWRIGHT;
 const { chromium }=await import(mod?pathToFileURL(mod).href:'playwright');
-const qa=new URL('../qa/',import.meta.url);
+const qa=process.env.LABSPACE_QA_DIR?pathToFileURL(process.env.LABSPACE_QA_DIR.replace(/[\\/]+$/,'')+'/'):new URL('../qa/',import.meta.url);
 await mkdir(qa,{recursive:true});
 const scratch=new URL('./ui-test-scratch/',qa);
 await mkdir(scratch,{recursive:true});
@@ -37,8 +37,17 @@ try {
  assert.equal(requests.filter(url=>url.includes('/assets/cad-payloads.js')).length,1);
  assert(await page.locator('[data-view="door"]').evaluate(n=>n.classList.contains('active')));
  const status=await page.evaluate(()=>labspaceStatus());
- assert.equal(status.objects,14);
+ assert.equal(status.objects,15);
  assert.equal(status.roomPreset,'r14-original');
+ const catalog=await page.evaluate(()=>labspaceUI.read().catalog);
+ assert(!catalog.some(o=>o.id==='tool-rack-1'));
+ for(const [id,dims,layers] of [['pump-hose-rack',[2,.5,2],3],['pump-blue-rack',[1.2,.5,2],5],
+   ['tool-rack-2',[1.2,.5,2.5],6],['tool-rack-3',[2,.5,2.5],6]]){
+   const selected=await page.evaluate(id=>{labspaceUI.choose(id,false);return labspaceUI.read().selected},id);
+   assert.deepEqual(selected.dimensions,dims);assert.equal(selected.layers.length,layers);
+ }
+ await page.keyboard.press('Escape');
+
  assert((await page.locator('#roomSizeChip').textContent()).includes('7.58 m × 9.60 m'));
  assert.equal(await page.locator('img').count(),0);
  await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
@@ -48,14 +57,14 @@ try {
  const lookup=page.locator('#uiObjectSearch');
  await lookup.fill('安全帽');
  const matches=page.locator('#uiSearchResults button');
- assert.equal(await matches.count(),2);
- await page.locator('[data-search-object="tool-rack-1"][data-search-layer="4"]').click();
+ assert.equal(await matches.count(),1);
+ await page.locator('[data-search-object="pump-blue-rack"][data-search-layer="4"]').click();
  const layer=page.locator('#uiBrowsePanel [data-ui-layer="4"]');
- assert.match(await layer.innerText(),/日常安全帽4个/);
+ assert.match(await layer.innerText(),/蓝色安全帽5顶/);
  assert.equal(await layer.getAttribute('data-active'),'true');
  assert.equal(await page.locator('#inspector').isVisible(),false);
  const wall=await page.evaluate(()=>window.labspaceUI.read().selected.clearances);
- assert(Math.abs(wall.doorway-0.0754810764)<1e-8&&Math.abs(wall.left-3.0128556417)<1e-8);
+ assert(Math.abs(wall.doorway-.58)<1e-8&&Math.abs(wall.right-.017)<1e-8);
  await page.locator('#uiMeasureQuick').click();
  assert.equal(await page.locator('#uiMeasureQuick').getAttribute('aria-pressed'),'true');
  await page.locator('#uiMeasureQuick').click();
@@ -75,7 +84,7 @@ try {
    assert.equal(await field.evaluate(input=>input.closest('.field').querySelector('label').textContent),label);
   }
  }
- await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click(); await page.locator('#objectList .object-row').filter({hasText:'防护用品'}).click();
+ await page.locator('#objectList .object-row').filter({hasText:'蓝色置物架'}).click(); await page.locator('#objectList .object-row').filter({hasText:'蓝色置物架'}).click();
 
  await openPanel(page,'#uiDisplayMenu');
  await horizontalFit(page,'#uiDisplayMenu .ui-menu-panel');
@@ -94,12 +103,12 @@ try {
  assert(await page.evaluate(()=>labspaceStatus().selected));
  await openPanel(page,'#uiEquipmentLibrary');
  await page.locator('button[data-add="shelf"]').click();
- assert.equal(await page.evaluate(()=>labspaceStatus().objects),15);
+ assert.equal(await page.evaluate(()=>labspaceStatus().objects),16);
  await openPanel(page,'#uiDisplayMenu');
  await page.locator('#undoBtn').click();
- assert.equal(await page.evaluate(()=>labspaceStatus().objects),14);
- await page.locator('#redoBtn').click();
  assert.equal(await page.evaluate(()=>labspaceStatus().objects),15);
+ await page.locator('#redoBtn').click();
+ assert.equal(await page.evaluate(()=>labspaceStatus().objects),16);
  await page.keyboard.press('Escape');
  await openPanel(page,'#uiRoomSettings');
  await page.locator('#roomW').fill('8.25');
@@ -109,7 +118,7 @@ try {
  await horizontalFit(page,'#uiFileMenu .ui-menu-panel');
  await page.locator('#saveBtn').click();
  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('labspace-public-layout-v1')));
- assert.equal(saved.room.w,8.25);assert.equal(saved.objects.length,15);
+ assert.equal(saved.room.w,8.25);assert.equal(saved.objects.length,16);
  await openPanel(page,'#uiFileMenu');
  const pending=page.waitForEvent('download');
  await page.locator('#exportBtn').click();
@@ -131,6 +140,28 @@ try {
  }
  await page.locator('#walkExitBtn').click();
  assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
+ // Migrate a browser-saved prior rack layout without dropping a custom edit or object.
+ const migration=await browser.newContext({viewport:{width:1000,height:800},offline:true});
+ const migrated=await migration.newPage();
+ migrated.on('pageerror',error=>errors.push(String(error)));
+ await migrated.goto(url);await ready(migrated);
+ await migrated.evaluate(()=>{
+   const data=structuredClone(window.LABSPACE_LAYOUT);
+   data.objects=data.objects.filter(o=>!['pump-hose-rack','pump-blue-rack'].includes(o.id));
+   data.objects.push({id:'tool-rack-1',type:'shelf',name:'Old rack',x:.575,z:6.337,w:.5,d:1,h:2,yaw:-Math.PI/2});
+   data.objects.push({id:'custom-keep',type:'cabinet',name:'Custom object',x:3,z:5,w:.5,d:.5,h:1,yaw:0});
+   data.objects.find(o=>o.id==='tool-rack-3').x=.45;
+   localStorage.setItem('labspace-public-layout-v1',JSON.stringify({version:'public-v2',coordinateSystem:'lower-left-floor-corner',room:data.room,objects:data.objects}));
+ });
+ await migrated.reload();await ready(migrated);
+ const migratedCatalog=await migrated.evaluate(()=>labspaceUI.read().catalog);
+ assert(migratedCatalog.some(o=>o.id==='custom-keep'));
+ assert(migratedCatalog.some(o=>o.id==='pump-hose-rack'));
+ assert(migratedCatalog.some(o=>o.id==='pump-blue-rack'));
+ assert(!migratedCatalog.some(o=>o.id==='tool-rack-1'));
+ await migrated.evaluate(()=>labspaceUI.choose('tool-rack-3',false));
+ assert(Math.abs((await migrated.evaluate(()=>labspaceUI.read().selected.clearances.doorway))-.20)<1e-8);
+ await migration.close();
  const narrow={};
  for(const [width,height] of [[390,844],[320,844],[844,390]]){
   const phone=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,offline:true});
@@ -144,7 +175,7 @@ try {
   await p.keyboard.press('Escape');
   await openPanel(p,'#uiDisplayMenu');await horizontalFit(p,'#uiDisplayMenu .ui-menu-panel');
   await p.keyboard.press('Escape');
-  await p.locator('#uiObjectSearch').fill('压力传感器');
+  await p.locator('#uiObjectSearch').fill('深蓝色周转箱');
   const target=p.locator('[data-search-object="tool-rack-3"][data-search-layer="2"]');
   assert.equal(await target.count(),1);
   await target.click();
@@ -152,15 +183,15 @@ try {
   assert.equal(await p.locator('#uiShowDetails').getAttribute('aria-expanded'),'true');
   assert.equal(await p.locator('#uiInspector').getAttribute('role'),'dialog');
   assert(await p.locator('.workspace .sidebar.left').evaluate(el=>el.inert));
-  assert.match(await p.locator('#uiBrowsePanel [data-ui-layer="2"]').innerText(),/压力传感器/);
+  assert.match(await p.locator('#uiBrowsePanel [data-ui-layer="2"]').innerText(),/深蓝色周转箱/);
   await p.locator('#uiHideDetails').click();
   assert.equal(await p.locator('#uiInspector').isVisible(),false);
   assert.equal(await p.evaluate(()=>document.activeElement.id),'uiObjectSearch');
-  narrow[width]={menusInsideViewport:true,details:true,objects:14};
+  narrow[width]={menusInsideViewport:true,details:true,objects:15};
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
- const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true};
+ const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {
