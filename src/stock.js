@@ -26,7 +26,7 @@ const modes=['逐件借还','按量借还','消耗领用'];
 const categories=['液压元件','仪器与传感器','工具','接头与紧固件','密封件','电气电子','防护与清洁','其他'];
 const names={grid:'库位总览',box:'物资台账',arrows:'借还与领用',history:'操作流水',user:'同步与备份'};
 let S,tab='grid',q='',category='',mode='',filter='',position='',toastTimer;
-const admin=()=>S.me.admin;
+const admin=()=>S.me.admin&&!S.archiveSource;
 const labels=new Set(), archived=stockStore.domain.archived;
 let qrNotice='', activeLabelCodes=[];
 const sharedHref=code=>'http://127.0.0.1:10281/inventory.html'+(code?'?book=shared&item='+encodeURIComponent(code):'');
@@ -73,7 +73,7 @@ const empty=s=>`<div class="empty">${esc(s)}</div>`;
 const openLoans=()=>S.orders.filter(x=>x.due&&x.leftQty);
 const overdue=()=>openLoans().filter(x=>x.due<S.today);
 function render(){
-  root.innerHTML=`<div id="modeBar"><span>${S.shared?'GitHub 私有共享台账 · 本机授权':'当前设备本地草稿 · 未同步'}</span><div class="tools">${S.shared?'':sharedLink('')}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
+  root.innerHTML=`<div id="modeBar"><span>${S.archiveSource?'旧私有台账历史 · 只读':S.shared?'GitHub 私有共享台账 · 本机授权':'当前设备本地草稿 · 未同步'}</span><div class="tools">${S.archiveSource?'<a class="shared-entry" target="_blank" rel="noopener noreferrer" href="https://lab102-inventory.twiggycat8.chatgpt.site/">打开新版在线台账</a>':S.shared?'':sharedLink('')}${btn("back","返回三维","","chosen","close")}</div></div><div class="shell"><nav>${brand}<div class="tabs">${Object.entries(names).filter(([k])=>admin()||['grid','box'].includes(k)).map(([k,v])=>btn('tab',v,k,tab===k?'selected':'',k)).join('')}</div>
     ${btn('back','返回三维总平台','','scene','scene')}</nav>
     <main><header><div><div class="eyebrow">102 试验室　/　物资管理</div><h1>${names[tab]}</h1></div>
     <div class="tools">${btn('refresh','刷新','','','refresh')}${admin()?btn('create','新增物资','','primary','plus'):''}</div></header>
@@ -377,6 +377,29 @@ async function sync(){
     if(!modal.open&&(v.id!==S.me?.id||v.version!==S.version||v.today!==S.today||v.head!==S.head))await load();
   }catch(e){notify(e.message);}
 }
-setInterval(sync,15000);
-window.addEventListener('focus',sync);
-load(true).catch(e=>{root.textContent=e.message;root.append(document.createElement('br'));const b=document.createElement('button');b.textContent='返回三维';b.onclick=()=>back();root.append(b)});
+const newInventory='https://lab102-inventory.twiggycat8.chatgpt.site/';
+function onlineUrl(placeId=''){
+  const current=new URLSearchParams(location.search),u=new URL(newInventory);
+  const item=current.get('item'),book=current.get('book');
+  if(item&&book!=='draft')u.searchParams.set('item',item);
+  else if(placeId||current.get('place'))u.searchParams.set('place',placeId||current.get('place'));
+  return u.href;
+}
+function onlineBridge(){
+ const p=new URLSearchParams(location.search),isDraft=p.get('book')==='draft',embedded=parent!==window;
+ if(!embedded&&!isDraft&&!p.has('legacyDraft')){location.replace(onlineUrl());return;}
+ let placeId=p.get('place')||'';
+ const draw=()=>{
+   root.innerHTML='<div class="shell"><main style="max-width:780px;margin:0 auto"><header><div><div class="eyebrow">102 实验室 · 在线共享</div><h1>物资台账已迁移至云端</h1></div></header><article><p>新台账支持任何设备直接查看、编辑、同步及打印二维码标签，无需登录或令牌。'+(placeId?' 当前库位：'+esc(placeId):'')+'</p><div class="tools"><a class="shared-entry" target="_blank" rel="noopener noreferrer" href="'+esc(onlineUrl(placeId))+'">打开在线物资台账</a><button id="exportLegacy">导出本机旧草稿</button>'+(embedded?'<button id="return3d">返回三维</button>':'')+'</div><p class="hint">旧草稿仅保留在原浏览器，不自动合并；此前的私有台账作为历史档案。</p>'+(isDraft?'<p class="hint">这是旧草稿标签。请核对新云端台账并重新打印标签。</p>':'')+'</article></main></div>';
+   $('#exportLegacy').onclick=async()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([await stockStore.backup()],{type:'application/json'}));a.download='102-旧本机草稿.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),500);}catch(e){notify(e.message)}};
+   if($('#return3d'))$('#return3d').onclick=()=>back();
+ };
+ draw();
+ if(embedded)window.addEventListener('message',e=>{if(e.source===parent&&e.origin===location.origin&&typeof e.data?.openStock==='string'){placeId=e.data.openStock;draw();}});
+}
+if(!stockStore.serverMode&&!['127.0.0.1','localhost'].includes(location.hostname))onlineBridge();
+else{
+ setInterval(sync,15000);
+ window.addEventListener('focus',sync);
+ load(true).catch(e=>{root.textContent=e.message;root.append(document.createElement('br'));const b=document.createElement('button');b.textContent='返回三维';b.onclick=()=>back();root.append(b)});
+}
