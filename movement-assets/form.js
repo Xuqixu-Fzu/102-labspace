@@ -85,7 +85,7 @@ async function lab102CloudFetch(path,options){
 
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const actions={in:'入库',out:'出库',borrow:'借取',return:'归还'};
+const actions={in:'入库',out:'出库',borrow:'借取',return:'归还',inspect:'工具检查'};
 const locationIds=window.LAB102_LOCATIONS||[],locSet=new Set(locationIds),retired=p=>/^R02-L04-B0[123]$/.test(String(p||'').toUpperCase());
 const racks=Array.isArray(window.LAB102_RACKS)?window.LAB102_RACKS:[],rackById=new Map(racks.map(r=>[r.id,r])),layerById=new Map(racks.flatMap(r=>r.layers.map(l=>[l.id,l]))),boxParents=new Map(racks.flatMap(r=>r.layers.flatMap(l=>l.boxes.map(b=>[b,l.id]))));
 const canonicalPlace=p=>retired(p)?'R02-L04':p;
@@ -101,7 +101,7 @@ function modelPlace(raw){
  return box.length===1&&tokens.every(x=>x===box[0]||x===boxParents.get(box[0]))?box[0]:'';
 }
 const atPlace=(item,place)=>item.positions.filter(p=>modelPlace(p.place)===place);
-const activeItems=()=>state.items.filter(i=>!i.archivedAt);
+const activeItems=()=>state.items.filter(i=>!i.archivedAt&&(action!=='inspect'||ToolInspection.eligible(i)));
 function itemsAt(places){const allowed=new Set(places);return activeItems().filter(i=>i.positions.some(p=>allowed.has(modelPlace(p.place))));}
 const layerName=l=>l.id==='R02-L04'?'洞洞板 / 置物平台':'第 '+Number(l.id.slice(-2))+' 层';
 const positionName=l=>l.id==='R02-L04'?'洞洞板 / 置物平台':'本层直接存放';
@@ -128,11 +128,11 @@ function itemResult(i,place=''){
  return '<button type="button" class="search-result" data-code="'+esc(i.code)+'"'+(place?' data-scope="'+esc(place)+'"':'')+'><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+details+'</span><span class="subline result-balance">'+(place?'本位 ':'')+'可用 '+ready+' '+esc(i.unit)+' · 待检 '+hold+' · 外借 '+away+'</span></button>';
 }
 function clearLookupSelection(){chosen='';$('#place').value='';$('#loan').value='';}
-function resetLookup(){if(saving||pending)return;clearLookupSelection();query.value='';renderSearch();updateFields();}
+function resetLookup(){if(saving||pending||inspectionPending)return;clearLookupSelection();query.value='';renderSearch();updateFields();}
 
 let state={version:0,items:[],initialized:false,editAccess:{}},privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=false,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
 const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$('#scanDialog');
-let pinAttempt=0,pinBusy=false;
+let pinAttempt=0,pinBusy=false,inspectionPending=null,toolViewKey='',toolDueOpen=false;
 function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
 function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
 async function api(path,body,extra={}){
@@ -163,12 +163,14 @@ function syncLock(){
  $('#access').textContent=yes?'退出登记':'密码解锁';
  $('#access').disabled=saving;
  $('#privatePanel').hidden=!yes;
- $('#submit').disabled=!state.initialized||saving||!!pending;
- $('#retry').hidden=!pending;
+ const tool=action==='inspect'?ToolInspection.get(state,chosen):null;
+ $('#submit').hidden=action==='inspect'&&(!tool?.enabled||!tool.quantity);
+ $('#submit').disabled=!state.initialized||saving||!!pending||!!inspectionPending||(action==='inspect'&&(!tool?.enabled||!tool.quantity));
+ $('#retry').hidden=!pending&&!inspectionPending;$('#retry').textContent=inspectionPending?'核对／重试同一检查':'核对／重试同一单';
  $('#retry').disabled=saving;
 }
-function clearPrivate(){privateData={loans:[],legacy:[],receipts:[]};$('#receipts').replaceChildren();$('#loan').replaceChildren();$('#loanTip').textContent='';}
-function clearSession(){if(session?.issuer==='dingtalk'){$('#person').value='';$('#person').readOnly=false;}session=null;clearTimeout(expiryTimer);clearPrivate();syncLock();updateFields();}
+function clearPrivate(){$('#toolHistory').replaceChildren();privateData={loans:[],legacy:[],receipts:[]};$('#receipts').replaceChildren();$('#loan').replaceChildren();$('#loanTip').textContent='';}
+function clearSession(){if(session?.issuer==='dingtalk'){$('#person').value='';$('#person').readOnly=false;}session=null;$('#toolConfirmed').checked=false;clearTimeout(expiryTimer);clearPrivate();syncLock();updateFields();}
 async function loadPrivate(){
  if(!isEditor())return;
  try{const current=session,info=await api('/api/movement/private',{},auth());if(session!==current||!isEditor())return;privateData=info;renderReceipts();updateFields();}
@@ -179,7 +181,7 @@ async function loadState(){
  state=next;
  if(session&&!isEditor())clearSession();
  $('#connection').textContent=state.initialized?'云端已同步':'台账正在初始化';$('#version').textContent='云端版本 '+state.version;
- if(chosen&&!get(chosen))chosen='';
+ if(chosen&&(!get(chosen)||(action==='inspect'&&!ToolInspection.eligible(get(chosen))))){chosen='';query.value='';}
  renderSearch();updateFields();syncLock();
 }
 function renderSearch(){
@@ -198,7 +200,7 @@ function renderSearch(){
  $('#matchTitle').textContent=state.initialized?'本库位物资 · '+list.length+' 项':'正在等待云端同步';
  matches.innerHTML=list.length?list.map(i=>itemResult(i,browse.place)).join(''):'<p class="browse-empty">'+(state.initialized?'此库位暂无物资。':'云端数据尚未同步，请稍后重试。')+'</p>';
 }
-function selectItem(code,scope=''){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return;}
+function selectItem(code,scope=''){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return false;}if(action==='inspect'&&!ToolInspection.eligible(i)){note('此物资不属于工具类，不能进行周期检查。',true);return false;}
  const place=locSet.has(scope)?scope:'';
  clearLookupSelection();chosen=code;newMode=false;query.value=code;
  let preferred='';
@@ -210,6 +212,7 @@ function selectItem(code,scope=''){const i=get(code);if(!i){note('未找到此�
  // A historical alias or a zero-ready location must never silently debit
  // a different physical source. Keep the source dropdown available.
  if(place&&!preferred&&(action==='out'||action==='borrow')){$('#place').value='';$('#quantity').max='1';}
+ return true;
 }
 function renderReceipts(){
  if(!isEditor())return;
@@ -226,11 +229,22 @@ function updateFields(preferredPlace=''){
  $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
  $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;
  $('#itemSummary').hidden=!i||isNew;
- if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>';
- const isReturn=action==='return',isBorrow=action==='borrow';
+ if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+ToolInspection.tag(ToolInspection.get(state,i.code))+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
+ const isReturn=action==='return',isBorrow=action==='borrow',isInspect=action==='inspect';
+ $('#stockMovementFields').hidden=isInspect;$('#place').required=!isInspect;$('#quantity').required=!isInspect;
+ $('#personLabel').hidden=isInspect&&!i;$('#noteLabel').hidden=isInspect&&!i;$('#person').required=!isInspect||!!i;
+ $('#toolInspectionPanel').hidden=!isInspect;
  $('#loanBlock').hidden=!isReturn;$('#conditionBlock').hidden=!isReturn;$('#dueBlock').hidden=!isBorrow;
  $('#due').required=isBorrow;$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
- $('#submit').textContent='确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':'存放库位';
+ $('#noteLabel').childNodes[0].textContent=isInspect?'检查备注':'用途 / 备注';
+ $('#submit').textContent=isInspect?'确认检查结果':'确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':'存放库位';
+ $('#toolPendingText').textContent=state.inspectionAvailable===false?'检查状态暂不可用':'扫码确认 / '+ToolInspection.active(state).length+' 项周期待检';
+ if(isInspect){
+  $('#personLabel').childNodes[0].textContent=isEditor()&&session?.issuer==='dingtalk'&&session.person?'检查人（钉钉账号）':'检查人（手动填写）';
+  $('#note').required=$('#toolResult').value==='issue';$('#note').placeholder=$('#note').required?'异常须填写说明':'可选';
+  renderToolPanel(i);syncLock();return;
+ }
+ $('#toolConfirmed').checked=false;toolViewKey='';$('#toolHistory').replaceChildren();$('#toolInterval').disabled=true;
  const choices=isReturn&&isEditor()?loanChoices(chosen):[];
  setOptions($('#loan'),choices.map(x=>[x.id,x.label]),oldLoan,isEditor()?'请选择借单':'先解锁编辑');
  const loan=choices.find(c=>c.id===$('#loan').value);
@@ -255,7 +269,77 @@ function updateFields(preferredPlace=''){
  $('#note').required=(isReturn&&!!loan?.id.startsWith('legacy:'))||(action==='out'&&i?.mode!=='消耗领用');
  $('#note').placeholder=$('#note').required?'请填写原因或核对说明':'选填';
 }
-function changeAction(a){if(saving||pending)return;action=a;newMode=false;$('#actions').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action===a)));updateFields();}
+function changeAction(a){if(saving||pending||inspectionPending)return;const was=action;action=a;newMode=false;
+ if(a==='inspect'&&!ToolInspection.eligible(get(chosen))&&chosen){clearLookupSelection();query.value='';}
+ if(was!==a){toolViewKey='';toolDueOpen=false;$('#toolConfirmed').checked=false;$('#toolHistory').replaceChildren();if(was==='inspect'||a==='inspect')$('#note').value='';}
+ $('#actions').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action===a)));renderSearch();updateFields();syncLock();}
+function renderToolPanel(i){
+ const s=i?ToolInspection.get(state,i.code):null,key=i?i.code+'|'+(s?.revision??'-')+'|'+(s?.quantity??'-'):'';
+ if(key!==toolViewKey){toolViewKey=key;$('#toolConfirmed').checked=false;$('#toolResult').value='pass';$('#toolInterval').value=String(s?.intervalDays||30);$('#toolHistory').replaceChildren();}
+ $('#toolInspectIntro').hidden=!!i;$('#showDueTools').textContent='查看周期待检工具（'+ToolInspection.active(state).length+'）';$('#dueToolList').hidden=!toolDueOpen||!!i;
+ if(toolDueOpen&&!i){const rows=ToolInspection.active(state).map(x=>({s:x,i:get(x.code)})).filter(x=>x.i);
+  $('#dueToolList').innerHTML=rows.length?rows.map(({s,i})=>'<button type="button" class="search-result" data-due-tool="'+esc(i.code)+'"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+esc(i.positions.map(p=>p.place).join(' / '))+'</span><span>'+ToolInspection.tag(s)+' <small>截止 '+esc(s.nextDueDate||'未设置')+'</small></span></button>').join(''):'<p class="inspection-empty">'+(state.inspectionAvailable===false?'检查服务暂不可用。':'当前没有周期待检工具。')+'</p>';
+ }
+ $('#toolInspectSummary').innerHTML=i?ToolInspection.summary(s):'<p class="tip">扫描工具原二维码或查找档案，完成实际检查后再确认。</p>';
+ $('#toolInspectConfig').hidden=!s;$('#toolInspectConfirm').hidden=!(s?.enabled&&s.quantity>0);
+ const pin=isEditor()&&session?.issuer!=='dingtalk',ding=isEditor()&&session?.issuer==='dingtalk';
+ $('#toolInterval').disabled=!pin||saving||!!inspectionPending||!s;$('#toolSetPolicy').disabled=ding||saving||!!inspectionPending||!s;
+ $('#toolSetPolicy').textContent=pin?(s?.enabled?'保存周期':'启用检查周期'):'密码解锁后设置';
+ $('#toolDisablePolicy').hidden=!(pin&&s?.enabled);$('#toolDisablePolicy').disabled=saving||!!inspectionPending;
+ $('#toolPolicyHint').textContent=ding?'钉钉成员可确认检查；设置周期请先退出登记，再用原编辑密码。':'默认30天，按北京时间日期计算；修改周期不视为已检查。';
+ $('#toolHistoryBtn').hidden=!(i&&isEditor());
+ updateToolConfirmation(s);
+}
+function updateToolConfirmation(s=ToolInspection.get(state,chosen)){
+ const issue=$('#toolResult').value==='issue';
+ $('#toolConfirmText').textContent=issue?'我已实际发现异常并如实记录，本次不续期。':'我已实际逐件检查本编号全部 '+(s?.quantity||0)+' '+(s?.unit||'件')+'工具'+(s?.away?'（含外借 '+s.away+' '+(s.unit||'件')+'）':'')+'，确认合格。';
+ if(action==='inspect'){$('#note').required=issue;$('#note').placeholder=issue?'异常须填写说明':'可选';}
+}
+function makeInspectionRequest(s,actionName,extra){
+ return {action:actionName,code:s.code,version:state.version,revision:s.revision,request:crypto.randomUUID().replaceAll('-',''),person:$('#person').value.trim(),note:actionName==='check'?$('#note').value.trim():'',...extra};
+}
+function startInspectionPolicy(enabled){
+ if(saving||pending||inspectionPending)return;
+ const s=ToolInspection.get(state,chosen);if(!s)return note('检查状态暂不可用，请刷新。',true);
+ if(!isEditor()) { openUnlock();return; }
+ if(session?.issuer==='dingtalk')return note('检查周期须由编辑密码授权设置。',true);
+ const days=Number($('#toolInterval').value);if(!Number.isSafeInteger(days)||days<1||days>3650)return note('检查周期须为1–3650天。',true);
+ if(!enabled&&!window.confirm('停用后本工具不再进入周期待检清单，既有检查记录仍保留。确定停用？'))return;
+ inspectionPending=makeInspectionRequest(s,'policy',{enabled,intervalDays:days});sendInspectionPending();
+}
+function beginInspectionCheck(){
+ const s=ToolInspection.get(state,chosen);if(!s?.enabled||!s.quantity)return note('请先选择并启用有实际在册数量的工具。',true);
+ if(!$('#toolConfirmed').checked)return note('请实际检查后勾选确认。',true);
+ const result=$('#toolResult').value;if(result==='issue'&&!$('#note').value.trim())return note('发现异常须填写说明。',true);
+ if(!$('#person').value.trim()&&!(session?.issuer==='dingtalk'&&session.person))return note('请填写实际检查人。',true);
+ inspectionPending=makeInspectionRequest(s,'check',{confirmed:true,quantity:s.quantity,result});sendInspectionPending();
+}
+async function sendInspectionPending(){
+ if(saving||!inspectionPending)return;
+ if(!isEditor()) { openUnlock();return; }
+ const b=inspectionPending;saving=true;syncLock();renderToolPanel(get(chosen));
+ try{const r=await api('/api/inspection',b,auth());inspectionPending=null;$('#toolConfirmed').checked=false;toolViewKey='';$('#note').value='';
+  try{await loadState();if(ToolInspection.get(state,b.code)?.revision!==r.revision)throw Error('检查列表尚未同步');
+   note(({pass:'检查合格已记录，已刷新截止日期。',issue:'异常已记录，未刷新合格时间。',enable:'检查周期已保存。',disable:'检查周期已停用，历史保留。'})[r.result]||'检查操作已同步。');
+  }catch(e){note('检查操作已记录；列表刷新失败，请稍后刷新。',true);}
+ }catch(e){
+  if(e.status===403){clearSession();note('检查授权已锁定；重新解锁后核对／重试同一检查。',true);}
+  else if([400,409,413,415].includes(e.status)){inspectionPending=null;$('#toolConfirmed').checked=false;toolViewKey='';note(e.message+'。请刷新后核对。',true);try{await loadState();}catch{}}
+  else note('尚无法确认检查操作，请核对／重试同一检查，不要重复登记。',true);
+ }finally{saving=false;syncLock();renderToolPanel(get(chosen));}
+}
+async function showToolHistory(){
+ if(!chosen)return;if(!isEditor()){requestEditor();return;}
+ const code=chosen,cur=session;
+ try{const r=await api('/api/inspection/history',{code},auth());if(session===cur&&isEditor()&&chosen===code&&action==='inspect')$('#toolHistory').innerHTML=ToolInspection.history(r.records);}
+ catch(e){if(e.status===403)clearSession();else note(e.message,true);}
+}
+$('#showDueTools').onclick=()=>{if(!saving&&!inspectionPending){toolDueOpen=!toolDueOpen;renderToolPanel(get(chosen));}};
+$('#dueToolList').onclick=e=>{const b=e.target.closest('[data-due-tool]');if(b&&!saving&&!pending&&!inspectionPending)selectItem(b.dataset.dueTool);};
+$('#toolSetPolicy').onclick=()=>startInspectionPolicy(true);
+$('#toolDisablePolicy').onclick=()=>startInspectionPolicy(false);
+$('#toolResult').onchange=()=>{$('#toolConfirmed').checked=false;updateToolConfirmation();};
+$('#toolHistoryBtn').onclick=showToolHistory;
 async function useSession(s){session=s;state.editAccess.generation=s.generation;clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{clearSession();note('登记会话已到期，请重新验证。',true)},Math.max(0,(s.expires-Date.now()/1000)*1000));if(s.issuer==='dingtalk'&&s.person){$('#person').value=s.person;$('#person').readOnly=true;}syncLock();await loadState();await loadPrivate();}
 function requestEditor(){if(typeof dingCfg!=='undefined'&&dingCfg?.configured&&!dingManualPassword&&(dingEntry!==null||/DingTalk/i.test(navigator.userAgent)))verifyDingtalk();else openUnlock();}
 function openUnlock(){if(typeof cancelDingAttempt==='function')cancelDingAttempt();if(!unlock.open)unlock.showModal();if(typeof refreshDingButton==='function')refreshDingButton();$('#password').focus();}
@@ -304,18 +388,19 @@ async function sendPending(){
  }finally{saving=false;syncLock();}
 }
 form.onsubmit=e=>{
- e.preventDefault();if(saving||pending)return;
+ e.preventDefault();if(saving||pending||inspectionPending)return;
  if(!isEditor()){requestEditor();return;}
+ if(action==='inspect'){beginInspectionCheck();return;}
  try{pending=payload();sendPending();}catch(err){pending=null;note(err.message,true);}
 };
-$('#retry').onclick=()=>sendPending();
+$('#retry').onclick=()=>inspectionPending?sendInspectionPending():sendPending();
 $('#actions').onclick=e=>{const b=e.target.closest('[data-action]');if(b)changeAction(b.dataset.action);};
-$('#newToggle').onclick=()=>{if(saving||pending)return;newMode=!newMode;updateFields();};
-$('#matches').onclick=e=>{const b=e.target.closest('[data-code]');if(b&&!pending&&!saving)selectItem(b.dataset.code,b.dataset.scope||'');};
+$('#newToggle').onclick=()=>{if(saving||pending||inspectionPending)return;newMode=!newMode;updateFields();};
+$('#matches').onclick=e=>{const b=e.target.closest('[data-code]');if(b&&!pending&&!inspectionPending&&!saving)selectItem(b.dataset.code,b.dataset.scope||'');};
 $('#clearQuery').onclick=resetLookup;
-$('#itemSummary').onclick=e=>{if(e.target.closest('[data-change-item]'))resetLookup();};
+$('#itemSummary').onclick=e=>{if(e.target.closest('[data-change-item]'))resetLookup();if(e.target.closest('[data-inspect-item]'))changeAction('inspect');};
 $('#browseNodes').onclick=e=>{
- if(saving||pending)return;
+ if(saving||pending||inspectionPending)return;
  const b=e.target.closest('button');if(!b)return;
  if(b.dataset.browseRack&&rackById.has(b.dataset.browseRack)){browse={rack:b.dataset.browseRack,layer:'',place:''};}
  else if(b.dataset.browseLayer){const r=rackById.get(browse.rack),l=r?.layers.find(x=>x.id===b.dataset.browseLayer);if(!l)return;browse={rack:r.id,layer:l.id,place:l.boxes.length?'':l.id};}
@@ -323,7 +408,7 @@ $('#browseNodes').onclick=e=>{
  else return;query.value='';renderSearch();
 };
 $('#browseBack').onclick=()=>{
- if(saving||pending)return;
+ if(saving||pending||inspectionPending)return;
  const l=layerById.get(browse.layer);
  if(browse.place&&l?.boxes.length)browse.place='';
  else if(browse.layer){browse.layer='';browse.place='';}
@@ -331,7 +416,7 @@ $('#browseBack').onclick=()=>{
  renderSearch();
 };
 query.oninput=()=>{
- if(pending||saving)return;
+ if(pending||saving||inspectionPending)return;
  if(chosen)clearLookupSelection();
  const code=parseCode(query.value);if(code&&get(code))selectItem(code);else{renderSearch();updateFields();}
 };
@@ -345,8 +430,8 @@ function decodeImage(source,w,h){
  const pix=ctx.getImageData(0,0,canvas.width,canvas.height);return window.jsQR?.(pix.data,pix.width,pix.height,{inversionAttempts:'attemptBoth'})?.data||'';
 }
 function acceptScan(text){const c=parseCode(text);if(!c){$('#scanHint').textContent='不是本实验室有效物资标签，请重新扫描。';return false;}if(!get(c)){$('#scanHint').textContent='台账未找到编号 '+c+'，请核对标签。';return false;}
- selectItem(c);stopCamera();scanDialog.close();note('已识别物资 '+c+'，请核对后提交。');return true;}
-$('#scan').onclick=()=>{if(!pending&&!saving){scanDialog.showModal();$('#scanHint').textContent='请选择摄像头扫描，或拍照识别。';}};
+ if(!selectItem(c)){ $('#scanHint').textContent='此物资不属于本次操作范围。';return false;}stopCamera();scanDialog.close();note('已识别物资 '+c+'，请核对后提交。');return true;}
+$('#scan').onclick=()=>{if(!pending&&!inspectionPending&&!saving){scanDialog.showModal();$('#scanHint').textContent='请选择摄像头扫描，或拍照识别。';}};
 $('#closeScan').onclick=()=>scanDialog.close();scanDialog.addEventListener('close',stopCamera);
 $('#startCamera').onclick=async()=>{
  stopCamera();try{
@@ -363,7 +448,7 @@ $('#scanImage').onchange=async e=>{
  try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=u;});const text=decodeImage(img,img.naturalWidth,img.naturalHeight);if(text)acceptScan(text);else $('#scanHint').textContent='未识别到二维码，请拍清楚标签并重试。';}
  catch{$('#scanHint').textContent='图片无法读取，请重试。';}finally{URL.revokeObjectURL(u);}
 };
-document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();else if(!saving&&!pending)loadState().then(loadPrivate).catch(()=>{});});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();else if(!saving&&!pending&&!inspectionPending)loadState().then(loadPrivate).catch(()=>{});});
 window.addEventListener('pagehide',()=>stopCamera());
 setInterval(async()=>{if(document.hidden||!session)return;try{const cfg=await api('/api/edit-access');if(session&&session.generation!==cfg.generation){state.editAccess=cfg;clearSession();note('编辑权限已更新，请重新解锁',true);}}catch{}},30000);
 $('#due').min=new Date(Date.now()+8*3600000).toISOString().slice(0,10);$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);

@@ -8,7 +8,7 @@ const read = p => readFile(new URL(p, root), 'utf8');
 const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','scripts/test-online-embed.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
-const movementRuntime=['movement-assets/movement.css','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/form.js','movement-assets/dingtalk.js'];
+const movementRuntime=['movement-assets/movement.css','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/inspection-ui.js','movement-assets/form.js','movement-assets/dingtalk.js'];
 for(const p of ['movement.html','movement-assets/JSQR-LICENSE.txt',...movementRuntime])entries.add(p);
 for (const p of entries) await access(new URL(p, root));
 const asset=await read('assets/cad-payloads.js');

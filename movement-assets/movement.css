@@ -100,3 +100,41 @@ footer{flex-wrap:wrap;gap:8px}
 .selected-item-head .browse-return{flex:none}
 @media(min-width:680px){.browse-nodes.browse-rack{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){.browse-nodes{grid-template-columns:repeat(2,minmax(0,1fr))}.browse-card{padding:10px;min-height:82px}.browse-card-title strong{font-size:14px}#matches{max-height:360px}}
+
+/* Periodic tool inspection is visually distinct from physical-stock hold. */
+.inspection-summary,.inspection-list-row{margin:12px 0;padding:13px;border:1px solid #ddc8e6;border-radius:12px;background:linear-gradient(145deg,#fff,#f7edf9);min-width:0;overflow-wrap:anywhere}
+.inspection-summary-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.inspection-summary-head strong{font-size:15px;color:#4b1055;min-width:0}
+.inspection-tag{display:inline-block;flex:none;font-size:12px;line-height:1.4;font-weight:700;padding:5px 8px;border-radius:7px;background:#f0e4f5;color:#660874}
+.inspection-tag[data-status="ok"]{background:#dfeee5;color:#1d6948}
+.inspection-tag[data-status="not-yet"],.inspection-tag[data-status="unconfigured"],.inspection-tag[data-status="disabled"],.inspection-tag[data-status="no-stock"]{background:#f0eef2;color:#66536e}
+.inspection-tag.is-pending{background:#fff0d7;color:#854d04}
+.inspection-tag[data-status="issue"]{background:#feeae6;color:#96372e}
+.inspection-summary p,.inspection-empty{font-size:13px;line-height:1.6;color:#66536e;margin:8px 0 0}
+.inspection-empty{padding:12px;text-align:center;background:#faf5fc;border:1px dashed #dfcee7;border-radius:9px}
+.inspection-dates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.inspection-dates>div{min-width:0;padding:9px 8px;border:1px solid #e7d9ed;border-radius:8px;background:#fff;overflow-wrap:anywhere}
+.inspection-dates small{display:block;font-size:12px;color:#66536e;margin:0 0 5px}
+.inspection-dates b{font-size:13px;color:#302038}
+.inspection-confirm{display:flex!important;grid-template-columns:auto minmax(0,1fr);align-items:flex-start;gap:10px;line-height:1.5}
+.inspection-confirm input[type=checkbox]{display:inline-block!important;flex:0 0 22px!important;width:22px!important;height:22px!important;min-height:22px!important;margin:0!important;accent-color:#660874}
+.inspection-confirm span{min-width:0;overflow-wrap:anywhere;color:#4b1055;font-weight:650}
+.inspection-history-list article{display:grid;gap:4px;padding:10px 0;border-bottom:1px solid #e5d7ed;overflow-wrap:anywhere}
+.inspection-history-list article small{font-size:12px;color:#66536e}
+.inspection-message{font-weight:650;color:#660874;overflow-wrap:anywhere;min-height:1em}
+@media(max-width:600px){.inspection-dates{grid-template-columns:repeat(2,minmax(0,1fr))}.inspection-dates>div:last-child{grid-column:1/-1}.inspection-summary,.inspection-list-row{padding:11px}.inspection-summary-head{align-items:flex-start}}
+
+#actions [data-action=inspect]{grid-column:1/-1;min-height:58px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#actions [data-action=inspect] small{text-align:right}
+.inspection-item-link{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;flex-wrap:wrap}
+#toolInspectionPanel{margin:14px 0;border-top:1px solid #e4d4ea;padding-top:10px}
+#toolInspectIntro{margin-bottom:10px}
+#showDueTools{width:100%}
+#dueToolList{max-height:360px;overflow:auto}
+#toolInspectConfig,#toolInspectConfirm{padding:12px;background:#faf5fc;border:1px solid #e3d4ea;border-radius:10px;margin:10px 0}
+#toolInspectConfig .two{grid-template-columns:minmax(0,1fr) auto;align-items:end}
+#toolInspectConfig .two label,#toolInspectConfirm label:first-child{margin-top:0}
+#toolDisablePolicy{margin-top:10px;width:100%}
+#toolHistoryBtn{width:100%;margin-top:8px}
+#toolConfirmText{font-size:13px}
+@media(max-width:360px){#toolInspectConfig .two{grid-template-columns:minmax(0,1fr)}#toolInspectConfig .two button{width:100%}}
