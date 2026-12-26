@@ -29,7 +29,7 @@
  }
  const active=(state,kind='pending')=>(state.inspections||[]).filter(s=>kind==='all'||(kind==='unset'?!s.enabled:s.pending)).sort((a,b)=>Number(b.pending)-Number(a.pending)||b.overdueDays-a.overdueDays||(a.nextDueDate||'9999').localeCompare(b.nextDueDate||'9999')||a.code.localeCompare(b.code));
  function history(records){
-  return records?.length?'<div class="inspection-history-list">'+records.map(r=>'<article><strong>'+esc(({enable:'设置检查周期',disable:'停用周期检查',pass:'检查合格',issue:'发现异常'})[r.result]||'定检记录')+' · '+esc(date(r.at))+'</strong><small>'+esc(r.identity==='dingtalk'?'钉钉身份':'密码授权')+' · '+esc(r.person)+' · '+esc(r.intervalDays)+'天周期'+(r.result==='pass'?' · 确认 '+esc(r.quantity)+' 件':'')+'</small>'+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</article>').join('')+'</div>':'<p class="inspection-empty">暂无授权范围内的检查记录。</p>';
+  return records?.length?'<div class="inspection-history-list">'+records.map(r=>'<article><strong>'+esc(({enable:'设置检查周期',disable:'停用周期检查',pass:'检查合格',issue:'发现异常'})[r.result]||'定检记录')+' · '+esc(date(r.at))+'</strong><small>'+esc(r.identity==='dingtalk'?'钉钉身份':r.identity==='system'?'批量设置':'密码授权')+' · '+esc(r.person)+' · '+esc(r.intervalDays)+'天周期'+(r.result==='pass'?' · 确认 '+esc(r.quantity)+' 件':'')+'</small>'+(r.note?'<small>'+esc(r.note)+'</small>':'')+'</article>').join('')+'</div>':'<p class="inspection-empty">暂无授权范围内的检查记录。</p>';
  }
  root.ToolInspection=Object.freeze({eligible,get,status,tag,date,countdown,deadline,summary,active,history});
 })(window);
