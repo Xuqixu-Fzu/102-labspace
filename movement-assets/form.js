@@ -1,3 +1,88 @@
+// Select a single transport before login or any mutation. A network-only
+// failure of a safe GET may fall back to the same cloud service in its own
+// origin. Never replay a POST, auth rejection, or already submitted operation.
+'use strict';
+const lab102CloudOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
+const lab102Wire='lab102-register-v1';
+const lab102Random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
+let lab102Transport=null,lab102Selecting=null,lab102Bridge=null,lab102BridgeOpening=null,lab102Posted=false;
+const lab102NetworkError=()=>Object.assign(Error('云端连接失败，请确认手机网络可访问台账后重新进入应用。'),{status:503});
+async function lab102Direct(path,options,timeout=12000){
+ const controller=typeof AbortController==='function'&&options.method==='GET'?new AbortController():null;
+ let timer=0;
+ try{
+  const request=fetch(lab102CloudOrigin+path,{...options,mode:'cors',credentials:'omit',...(controller?{signal:controller.signal}:{})});
+  if(options.method!=='GET')return await request;
+  return await Promise.race([request,new Promise((_,reject)=>{timer=setTimeout(()=>{controller?.abort();reject(lab102NetworkError());},timeout);})]);
+ }catch{throw lab102NetworkError();}
+ finally{if(timer)clearTimeout(timer);}
+}
+function lab102OpenBridge(){
+ if(lab102Bridge)return Promise.resolve(lab102Bridge);
+ if(lab102BridgeOpening)return lab102BridgeOpening;
+ lab102BridgeOpening=new Promise((resolve,reject)=>{
+  const frame=document.createElement('iframe'),channel=lab102Random(),pending=new Map();
+  frame.hidden=true;frame.title='102 云端连接';frame.setAttribute('aria-hidden','true');frame.setAttribute('sandbox','allow-scripts allow-same-origin');frame.referrerPolicy='no-referrer';
+  let ready=false,dead=false;
+  const send=d=>frame.contentWindow?.postMessage({wire:lab102Wire,channel,...d},lab102CloudOrigin);
+  const cleanup=()=>{dead=true;clearInterval(pulse);clearTimeout(timer);window.removeEventListener('message',onMessage);for(const p of pending.values()){clearTimeout(p.timer);p.reject(lab102NetworkError());}pending.clear();frame.remove();lab102Bridge=null;lab102BridgeOpening=null;};
+  const onMessage=e=>{
+   if(e.origin!==lab102CloudOrigin||e.source!==frame.contentWindow||e.data?.wire!==lab102Wire||e.data.channel!==channel)return;
+   if(e.data.type==='ready'&&!ready&&!dead){
+    ready=true;clearInterval(pulse);clearTimeout(timer);
+    lab102Bridge={request(path,options){
+     return new Promise((done,fail)=>{
+      const id=lab102Random(),headers=new Headers(options.headers||{}),d={type:'request',id,path,method:options.method};
+      if(options.method==='POST'){try{d.body=JSON.parse(options.body||'{}');}catch{fail(Error('登记请求格式错误'));return;}}
+      const session=headers.get('X-Edit-Session'),csrf=headers.get('X-Edit-CSRF');if(session)d.handle=session;if(csrf)d.csrfHandle=csrf;
+      const timeout=options.method==='GET'?15000:75000;
+      const t=setTimeout(()=>{pending.delete(id);fail(lab102NetworkError());},timeout);
+      pending.set(id,{resolve:done,reject:fail,timer:t});
+      send(d);
+     });
+    }};
+    resolve(lab102Bridge);return;
+   }
+   if(!ready||e.data.type!=='response'||!pending.has(e.data.id))return;
+   const p=pending.get(e.data.id);pending.delete(e.data.id);clearTimeout(p.timer);
+   const status=e.data.status;
+   if(!Number.isInteger(status)||status<200||status>599||!e.data.body||typeof e.data.body!=='object'){p.reject(lab102NetworkError());return;}
+   try{p.resolve(new Response(JSON.stringify(e.data.body),{status,headers:{'Content-Type':'application/json'}}));}catch{p.reject(lab102NetworkError());}
+  };
+  window.addEventListener('message',onMessage);
+  const pulse=setInterval(()=>send({type:'hello'}),400);
+  const timer=setTimeout(()=>{cleanup();reject(lab102NetworkError());},15000);
+  frame.onload=()=>send({type:'hello'});
+  frame.src=lab102CloudOrigin+'/movement-bridge';
+  document.body.appendChild(frame);
+  send({type:'hello'});
+ });
+ return lab102BridgeOpening;
+}
+async function lab102Select(){
+ if(lab102Transport)return lab102Transport;
+ if(!lab102Selecting){
+  lab102Selecting=(async()=>{
+   try{const r=await lab102Direct('/api/dingtalk/config',{method:'GET',cache:'no-store'},7000);if(r.ok){const d=await r.json();if(typeof d?.configured!=='boolean')throw lab102NetworkError();}return lab102Transport='direct';}
+   catch{await lab102OpenBridge();return lab102Transport='bridge';}
+  })().finally(()=>{lab102Selecting=null;});
+ }
+ return lab102Selecting;
+}
+async function lab102CloudFetch(path,options){
+ const mode=await lab102Select();
+ if(options.method==='POST')lab102Posted=true;
+ if(mode==='bridge')return lab102Bridge.request(path,options);
+ try{return await lab102Direct(path,options);}
+ catch(e){
+  if(options.method!=='GET'||lab102Posted)throw e;
+  await lab102OpenBridge();
+  if(lab102Posted)throw e;
+  lab102Transport='bridge';
+  return lab102Bridge.request(path,options);
+ }
+}
+
 'use strict';
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const actions={in:'入库',out:'出库',borrow:'借取',return:'归还'};
@@ -7,7 +92,7 @@ const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$
 function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
 function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
 async function api(path,body,extra={}){
- const r=await fetch('https://lab102-inventory.twiggycat8.chatgpt.site'+path,{mode:'cors',credentials:'omit',method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const r=await lab102CloudFetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
  let data;try{data=await r.json();}catch{throw Object.assign(Error('云端响应中断，请重新核对'),{status:r.status||503});}
  if(!r.ok)throw Object.assign(Error(data.error||'操作失败'),{status:r.status});
  return data;
