@@ -89,7 +89,7 @@ const actions={in:'入库',out:'出库',borrow:'借取',return:'归还',inspect:
 const locationIds=window.LAB102_LOCATIONS||[],locSet=new Set(locationIds),retired=p=>/^R02-L04-B0[123]$/.test(String(p||'').toUpperCase());
 const racks=Array.isArray(window.LAB102_RACKS)?window.LAB102_RACKS:[],rackById=new Map(racks.map(r=>[r.id,r])),layerById=new Map(racks.flatMap(r=>r.layers.map(l=>[l.id,l]))),boxParents=new Map(racks.flatMap(r=>r.layers.flatMap(l=>l.boxes.map(b=>[b,l.id]))));
 const canonicalPlace=p=>retired(p)?'R02-L04':p;
-let browse={rack:'',layer:'',place:''};
+let browse={rack:'',layer:'',place:'',group:''};
 function modelPlace(raw){
  const v=String(raw||'').trim().toUpperCase(),canonical=canonicalPlace(v);
  if(locSet.has(canonical))return canonical;
@@ -112,19 +112,20 @@ function navButton(kind,id,title,meta,count){
 function renderBrowse(){
  const r=rackById.get(browse.rack),l=layerById.get(browse.layer);
  $('#locationBrowse').hidden=false;$('#browseBack').hidden=!r;
- $('#browseTitle').textContent=!r?'按货架查找':!l?r.name+' · '+r.id:!browse.place?layerName(l):browse.place===l.id?positionName(l):'箱位 '+browse.place.slice(-3);
- $('#browsePath').textContent=!r?'选择货架后逐层查看物资。':r.id+' '+r.name+(l?' / '+l.id.slice(-3)+' '+layerName(l):'')+(browse.place&&browse.place!==l?.id?' / '+browse.place.slice(-3):'');
+ $('#browseTitle').textContent=!r?'按货架查找':!l?r.name+' · '+r.id:!browse.place?layerName(l):browse.place==='R02-L04'?browse.group?(browse.group==='__other__'?'其他物资':ToolGroups.label(browse.group)):'洞洞板 / 工具分类':browse.place===l.id?positionName(l):'箱位 '+browse.place.slice(-3);
+ $('#browsePath').textContent=!r?'选择货架后逐层查看物资。':r.id+' '+r.name+(l?' / '+l.id.slice(-3)+' '+layerName(l):'')+(browse.place&&browse.place!==l?.id?' / '+browse.place.slice(-3):'')+(browse.group?' / '+(browse.group==='__other__'?'其他物资':ToolGroups.label(browse.group)):'');
  const target=$('#browseNodes');
  let nodes='',kind='rack';
  if(!r)nodes=racks.map(x=>navButton('rack',x.id,x.name,x.id+' · '+x.layers.length+'层 / '+x.layers.reduce((n,y)=>n+y.boxes.length,0)+'箱',itemsAt(x.layers.flatMap(y=>[y.id,...y.boxes])).length)).join('');
- else if(!l){kind='layer';nodes=r.layers.map(x=>navButton('layer',x.id,layerName(x),x.id+(x.boxes.length?' · '+x.boxes.length+'箱':' · 直接存放'),itemsAt([x.id,...x.boxes]).length)).join('');}
+ else if(!l){kind='layer';nodes=r.layers.slice().reverse().map(x=>navButton('layer',x.id,layerName(x),x.id+(x.boxes.length?' · '+x.boxes.length+'箱':' · 直接存放'),itemsAt([x.id,...x.boxes]).length)).join('');}
  else if(!browse.place){kind='position';nodes=navButton('place',l.id,positionName(l),l.id,itemsAt([l.id]).length)+l.boxes.map(x=>navButton('place',x,'箱位 '+x.slice(-3),x,itemsAt([x]).length)).join('');}
+ if(browse.place==='R02-L04'&&!browse.group){kind='tool-group';const items=itemsAt([browse.place]),groups=ToolGroups.groups(items),other=items.filter(i=>i.category!=='工具');nodes=groups.map(x=>navButton('group',x.id,x.name,'洞洞板工具分类',x.items.length)).join('')+(other.length?navButton('group','__other__','其他物资','洞洞板',other.length):'');}
  target.className='browse-nodes browse-'+kind;target.innerHTML=nodes;target.hidden=!nodes;
 }
 function itemResult(i,place=''){
  const positions=place?atPlace(i,place):i.positions,ready=positions.reduce((n,p)=>n+Number(p.ready||0),0),hold=positions.reduce((n,p)=>n+Number(p.hold||0),0),away=positions.reduce((n,p)=>n+Number(p.away||0),0);
  const location=place?'':([...new Set(positions.map(p=>modelPlace(p.place)||String(p.place)))].filter(Boolean).join(' / ')||'未登记库位');
- const details=esc(i.spec||'无规格')+' · '+esc(i.mode)+(location?' · '+esc(location):'');
+ const details=esc(i.spec||'无规格')+' · '+esc(i.mode)+(ToolGroups.key(i)?' · '+esc(ToolGroups.label(ToolGroups.key(i))):'')+(location?' · '+esc(location):'');
  return '<button type="button" class="search-result" data-code="'+esc(i.code)+'"'+(place?' data-scope="'+esc(place)+'"':'')+'><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+details+'</span><span class="subline result-balance">'+(place?'本位 ':'')+'可用 '+ready+' '+esc(i.unit)+' · 待检 '+hold+' · 外借 '+away+'</span>'+(ToolInspection.eligible(i)?ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true):'')+'</button>';
 }
 function clearLookupSelection(){chosen='';$('#place').value='';$('#loan').value='';}
@@ -192,13 +193,13 @@ function renderSearch(){
  if(chosen&&query.value===chosen){$('#locationBrowse').hidden=true;return;}
  if(q){
   $('#locationBrowse').hidden=true;head.hidden=false;matches.hidden=false;$('#clearQuery').hidden=false;
-  const list=activeItems().filter(i=>i.code===canonicalCode(code)||[i.code,...oldCodes(i.code),i.name,i.spec,i.category,...i.positions.flatMap(p=>[p.place,modelPlace(p.place)])].join(' ').normalize('NFKC').toLowerCase().includes(q));
+  const list=activeItems().filter(i=>i.code===canonicalCode(code)||[i.code,...oldCodes(i.code),i.name,i.spec,i.category,ToolGroups.key(i)?ToolGroups.label(ToolGroups.key(i)):'',...i.positions.flatMap(p=>[p.place,modelPlace(p.place)])].join(' ').normalize('NFKC').toLowerCase().includes(q));
   $('#matchTitle').textContent=state.initialized?'搜索结果 · '+list.length+' 项'+(list.length>30?'（前30项，请细化搜索）':''):'正在等待云端同步';
   matches.innerHTML=list.length?list.slice(0,30).map(i=>itemResult(i)).join(''):'<p class="browse-empty">'+(state.initialized?'未找到匹配物资，请核对编号、名称或库位。':'云端数据尚未同步，请稍后重试。')+'</p>';return;
  }
  renderBrowse();
- if(!browse.place)return;
- const list=itemsAt([browse.place]);head.hidden=false;matches.hidden=false;
+ if(!browse.place||browse.place==='R02-L04'&&!browse.group)return;
+ const list=itemsAt([browse.place]).filter(i=>!browse.group||(browse.group==='__other__'?i.category!=='工具':ToolGroups.key(i)===browse.group));head.hidden=false;matches.hidden=false;
  $('#matchTitle').textContent=state.initialized?'本库位物资 · '+list.length+' 项':'正在等待云端同步';
  matches.innerHTML=list.length?list.map(i=>itemResult(i,browse.place)).join(''):'<p class="browse-empty">'+(state.initialized?'此库位暂无物资。':'云端数据尚未同步，请稍后重试。')+'</p>';
 }
@@ -227,7 +228,7 @@ function loanChoices(code){
  return [...loans,...legacy];
 }
 const identityKey=v=>String(v??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
-const newIdentity=()=>({name:$('#newName').value.trim(),category:$('#newCategory').value==='__new_category__'?$('#newCustomCategory').value.trim():$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value});
+const newIdentity=()=>({name:$('#newName').value.trim(),category:$('#newCategory').value==='__new_category__'?$('#newCustomCategory').value.trim():$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value,...((($('#newCategory').value==='__new_category__'?$('#newCustomCategory').value.trim():$('#newCategory').value)==='工具')?{toolSubcategory:$('#newToolGroup').value}: {})});
 const matchingNew=i=>i.name&&i.category&&i.unit?state.items.filter(x=>!x.archivedAt&&['name','category','spec','unit','mode'].every(k=>identityKey(x[k])===identityKey(i[k]))):[];
 function syncNewCategories(){
  const select=$('#newCategory'),old=select.value,entries=[...new Set(['液压元件','仪器与传感器','工具','接头与紧固件','密封件','电气电子','防护与清洁','其他',...state.items.map(i=>i.category).filter(Boolean)])];
@@ -237,12 +238,14 @@ function refreshNewIdentity(){
  const active=action==='in'&&newMode,custom=active&&$('#newCategory').value==='__new_category__';
  $('#newCustomCategoryLabel').hidden=!custom;$('#newCustomCategory').disabled=!custom;$('#newCustomCategory').required=custom;
  const box=$('#newIdentityMatches');if(!active){box.hidden=true;return;}
- const i=newIdentity(),matches=matchingNew(i),preview=state.nextCodes&&Object.hasOwn(state.nextCodes,i.category)?state.nextCodes[i.category]:'';
- $('#newCodePreview').textContent=matches.length?'发现相同物资。请选择已有编号补入，保留同一个二维码。':i.category?(preview?'预计新编号：'+preview+'（保存时由云端确认）':'保存时自动分配该分类的编号'):'先选择物资分类，自动分配分类编号';
+ const i=newIdentity(),tool=active&&i.category==='工具';$('#newToolGroupLabel').hidden=!tool;$('#newToolGroup').disabled=!tool;
+ const group=tool?(ToolGroups.valid(i.toolSubcategory)?i.toolSubcategory:ToolGroups.classify(i)):'',matches=matchingNew(i),preview=tool?(state.nextToolCodes?.[group]||''):(state.nextCodes&&Object.hasOwn(state.nextCodes,i.category)?state.nextCodes[i.category]:'');
+ $('#newCodePreview').textContent=matches.length?'发现相同物资。请选择已有编号补入，保留同一个二维码。':i.category?(preview?'预计新编号：'+preview+(tool?' · '+ToolGroups.label(group):'')+'（保存时由云端确认）':'保存时自动分配该分类的编号'):'先选择物资分类，自动分配分类编号';
  box.hidden=!matches.length;box.innerHTML=matches.length?'<p class="tip">已有同分类、名称、规格、单位和管理方式的档案：</p>'+matches.map(x=>'<button type="button" data-existing-code="'+esc(x.code)+'" class="search-result"><strong>'+esc(x.code)+' · '+esc(x.name)+'</strong><small>在册 '+(sum(x,'ready')+sum(x,'hold')+sum(x,'away'))+' '+esc(x.unit)+' · 使用该编号入库</small></button>').join(''):'';
 }
 $('#newIdentityMatches').onclick=e=>{const b=e.target.closest('[data-existing-code]');if(b&&!saving&&!pending&&!inspectionPending){const selected=$('#place').value;selectItem(b.dataset.existingCode,selected);note('已选择原编号，入库将增加数量，不另建二维码。');}};
-for(const id of ['newName','newSpec','newUnit','newCategory','newCustomCategory','newMode']){$('#'+id).addEventListener('input',refreshNewIdentity);$('#'+id).addEventListener('change',refreshNewIdentity);}
+$('#newToolGroup').innerHTML='<option value="auto">按名称自动识别</option>'+Object.entries(ToolGroups.labels).map(([id,name])=>'<option value="'+id+'">'+esc(name)+'</option>').join('');
+for(const id of ['newName','newSpec','newUnit','newCategory','newCustomCategory','newMode','newToolGroup']){$('#'+id).addEventListener('input',refreshNewIdentity);$('#'+id).addEventListener('change',refreshNewIdentity);}
 
 // Exact physical destination selector. The display never changes the stored
 // source; a retired alias with multiple rows requires a deliberate choice.
@@ -288,7 +291,7 @@ function rackSvg(r){
    }
    b+=text(W/2,top+45,70,pickerLayerName(r,l),'#153d65','font-weight="700"');
   }else if(!r.boxes.some(b=>b.layer===l.id))b+=text(W/2,mid,Math.min(65,h*.34),'整层库位','#4b1055','font-weight="700"');
-  b+=text(-36,mid,54,l.id.slice(-2),'#4b1055','font-weight="700"');
+  b+=text(-36,mid,48,'L'+l.id.slice(-2),'#4b1055','font-weight="700"');
   return group(l.id,pickerLayerName(r,l),b,'layer-hit');
  }).join('');
  const frame='<rect x="0" y="0" width="'+r.post+'" height="'+H+'" fill="'+r.frame+'"/><rect x="'+(W-r.post)+'" y="0" width="'+r.post+'" height="'+H+'" fill="'+r.frame+'"/>'+r.beams.map(b=>'<rect x="'+r.post+'" y="'+(H-b-25)+'" width="'+(W-r.post*2)+'" height="50" rx="3" fill="'+r.beam+'"/>').join('');
@@ -309,7 +312,7 @@ function renderPlacePicker(){
  $('#pickerRackTitle').textContent=(rackById.get(r.id)?.name||r.id)+' · '+r.id+'　'+r.w+'×'+r.h+' mm（正面）';
  $('#rackDiagram').innerHTML=rackSvg(r);
  $('#pickerHint').textContent=picker.ambiguous?'该区域有多个历史库存位置，请在下方选准确来源。':'点击真实箱体或层内空白区域选择库位。小箱可先放大所在层；灰色位置不可选。';
- $('#pickerZoom').innerHTML='<button type="button" data-picker-zoom="" aria-pressed="'+(!picker.zoom)+'">整架</button>'+r.layers.map(l=>'<button type="button" data-picker-zoom="'+esc(l.id)+'" aria-pressed="'+(picker.zoom===l.id)+'">'+esc(r.id==='P01'?l.name:'L'+l.id.slice(-2))+'</button>').join('');
+ $('#pickerZoom').innerHTML='<button type="button" data-picker-zoom="" aria-pressed="'+(!picker.zoom)+'">整架</button>' +r.layers.slice().reverse().map(l=>'<button type="button" data-picker-zoom="'+esc(l.id)+'" aria-pressed="'+(picker.zoom===l.id)+'">'+esc(r.id==='P01'?l.name:'L'+l.id.slice(-2))+'</button>').join('');
  const chosenLayer=r.layers.find(l=>l.id===picker.zoom),amb=picker.ambiguous;
  let choices='';
  if(amb){choices='<p class="tip">请选择准确的历史来源：</p>'+optionsForPhysical(amb).map(o=>'<button type="button" data-exact-place="'+esc(o.value)+'">'+esc(o.textContent)+'</button>').join('');}
@@ -328,7 +331,7 @@ function updateFields(preferredPlace=''){
  $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
  $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;refreshNewIdentity();
  $('#itemSummary').hidden=!i||isNew;
- if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true)+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
+ if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+(ToolGroups.key(i)?' · '+esc(ToolGroups.label(ToolGroups.key(i))):'')+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true)+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
  const isReturn=action==='return',isBorrow=action==='borrow',isInspect=action==='inspect';
  $('#stockMovementFields').hidden=isInspect;$('#place').required=!isInspect;$('#quantity').required=!isInspect;
  $('#personLabel').hidden=isInspect&&!i;$('#noteLabel').hidden=isInspect&&!i;$('#person').required=!isInspect||!!i;
@@ -477,7 +480,7 @@ async function sendPending(){
  saving=true;syncLock();
  try{
   const r=await api('/api/movement',pending,auth());
-  pending=null;$('#quantity').value='1';$('#note').value='';chosen=r.code;newMode=false;query.value=r.code;
+  pending=null;$('#quantity').value='1';$('#note').value='';$('#newToolGroup').value='auto';chosen=r.code;newMode=false;query.value=r.code;
   note('登记成功 · '+r.receipt+'\n'+r.code+' · 可用 '+r.ready+' / 待检 '+r.hold+' / 外借 '+r.away+(r.outstanding!==null&&r.outstanding!==undefined?' · 本借单未还 '+r.outstanding:''));
   await loadState();await loadPrivate();
  }catch(e){
@@ -501,17 +504,19 @@ $('#itemSummary').onclick=e=>{if(e.target.closest('[data-change-item]'))resetLoo
 $('#browseNodes').onclick=e=>{
  if(saving||pending||inspectionPending)return;
  const b=e.target.closest('button');if(!b)return;
- if(b.dataset.browseRack&&rackById.has(b.dataset.browseRack)){browse={rack:b.dataset.browseRack,layer:'',place:''};}
- else if(b.dataset.browseLayer){const r=rackById.get(browse.rack),l=r?.layers.find(x=>x.id===b.dataset.browseLayer);if(!l)return;browse={rack:r.id,layer:l.id,place:l.boxes.length?'':l.id};}
- else if(b.dataset.browsePlace){const l=layerById.get(browse.layer),place=b.dataset.browsePlace;if(!l||!(place===l.id||l.boxes.includes(place)))return;browse.place=place;}
+ if(b.dataset.browseRack&&rackById.has(b.dataset.browseRack)){browse={rack:b.dataset.browseRack,layer:'',place:'',group:''};}
+ else if(b.dataset.browseLayer){const r=rackById.get(browse.rack),l=r?.layers.find(x=>x.id===b.dataset.browseLayer);if(!l)return;browse={rack:r.id,layer:l.id,place:l.boxes.length?'':l.id,group:''};}
+ else if(b.dataset.browsePlace){const l=layerById.get(browse.layer),place=b.dataset.browsePlace;if(!l||!(place===l.id||l.boxes.includes(place)))return;browse.place=place;browse.group='';}
+ else if(b.dataset.browseGroup&&browse.place==='R02-L04'&&(ToolGroups.valid(b.dataset.browseGroup)||b.dataset.browseGroup==='__other__'))browse.group=b.dataset.browseGroup;
  else return;query.value='';renderSearch();
 };
 $('#browseBack').onclick=()=>{
  if(saving||pending||inspectionPending)return;
  const l=layerById.get(browse.layer);
- if(browse.place&&l?.boxes.length)browse.place='';
- else if(browse.layer){browse.layer='';browse.place='';}
- else browse={rack:'',layer:'',place:''};
+ if(browse.group)browse.group='';
+ else if(browse.place&&l?.boxes.length)browse.place='';
+ else if(browse.layer){browse.layer='';browse.place='';browse.group='';}
+ else browse={rack:'',layer:'',place:'',group:''};
  renderSearch();
 };
 query.oninput=()=>{
