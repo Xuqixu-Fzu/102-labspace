@@ -8,6 +8,8 @@ const read = p => readFile(new URL(p, root), 'utf8');
 const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','scripts/test-online-embed.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
+const movementRuntime=['movement-assets/movement.css','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/form.js','movement-assets/dingtalk.js'];
+for(const p of ['movement.html','movement-assets/JSQR-LICENSE.txt',...movementRuntime])entries.add(p);
 for (const p of entries) await access(new URL(p, root));
 const asset=await read('assets/cad-payloads.js');
 for (const [name,sha] of Object.entries({
@@ -112,6 +114,17 @@ for(const m of inventory.matchAll(/\s(?:src|href)="([^"]+)"/g)){
  inventorySeen.push(name);
 }
 if(JSON.stringify(inventorySeen)!==JSON.stringify(inventoryRuntime))throw Error('Inventory assets differ');
+const movementHtml=await read('movement.html'),movementSeen=[];
+for(const m of movementHtml.matchAll(/\s(?:src|href)="([^"]+)"/g)){
+ if(m[1]==='https://xuqixu-fzu.github.io/102-labspace/')continue;
+ const u=new URL(m[1],root),name=m[1].split('?')[0].slice(2);
+ if(!m[1].startsWith('./movement-assets/')||u.searchParams.get('v')!==digest(await readFile(u)).slice(0,12))throw Error('Stale registration runtime: '+m[1]);
+ movementSeen.push(name);
+}
+if(JSON.stringify(movementSeen)!==JSON.stringify(movementRuntime))throw Error('Registration runtime mismatch');
+const movementForm=await read('movement-assets/form.js'),movementDing=await read('movement-assets/dingtalk.js');
+if(!movementForm.includes("credentials:'omit'")||!movementDing.includes('/api/dingtalk/session')||!movementDing.includes('tag.integrity='))throw Error('Registration authorization boundary changed');
+if(/(?:localStorage|sessionStorage)\.setItem|(?:client_secret|ClientSecret)\s*[:=]/.test(movementForm+'\n'+movementDing))throw Error('Private registration credential exposure');
 const html=await read('index.html');
 const expectedRuntime=['src/labspace.css','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 const seenRuntime=[];

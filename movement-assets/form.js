@@ -1,0 +1,196 @@
+'use strict';
+const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const actions={in:'入库',out:'出库',borrow:'借取',return:'归还'};
+const locationIds=window.LAB102_LOCATIONS||[],locSet=new Set(locationIds),retired=p=>/^R02-L04-B0[123]$/.test(String(p||'').toUpperCase());
+let state={version:0,items:[],initialized:false,editAccess:{}},privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=false,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
+const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$('#scanDialog');
+function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
+function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
+async function api(path,body,extra={}){
+ const r=await fetch('https://lab102-inventory.twiggycat8.chatgpt.site'+path,{mode:'cors',credentials:'omit',method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ let data;try{data=await r.json();}catch{throw Object.assign(Error('云端响应中断，请重新核对'),{status:r.status||503});}
+ if(!r.ok)throw Object.assign(Error(data.error||'操作失败'),{status:r.status});
+ return data;
+}
+function note(msg,error=false){const n=$('#result');n.hidden=false;n.textContent=msg;n.classList.toggle('error',error);}
+const get=code=>state.items.find(x=>x.code===code&&!x.archivedAt);
+const sum=(i,key)=>i.positions.reduce((s,p)=>s+Number(p[key]||0),0);
+function parseCode(raw){
+ const str=String(raw||'').trim();if(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(str))return str.toUpperCase();
+ try{
+  const u=new URL(str),good=u.protocol==='https:'&&((u.hostname==='xuqixu-fzu.github.io'&&['/102-labspace/','/102-labspace/index.html','/102-labspace/inventory.html'].includes(u.pathname))||(u.hostname==='lab102-inventory.twiggycat8.chatgpt.site'&&u.pathname==='/'));
+  if(!good||u.username||u.password||u.port||u.searchParams.get('book')==='draft')return '';
+  const code=u.searchParams.get('item')||'';return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(code)?code.toUpperCase():'';
+ }catch{return '';}
+}
+function setOptions(elem,opts,value='',hint='请选择'){
+ elem.innerHTML='<option value="">'+esc(hint)+'</option>'+opts.map(o=>'<option value="'+esc(o[0])+'">'+esc(o[1])+'</option>').join('');
+ if(opts.some(o=>o[0]===value))elem.value=value;else if(opts.length===1)elem.value=opts[0][0];
+}
+function syncLock(){
+ const yes=isEditor();
+ $('#editBadge').textContent=yes?(session.issuer==='dingtalk'?'钉钉已验证':'已解锁'):'只读';
+ if(typeof refreshDingButton==='function')refreshDingButton();
+ $('#access').textContent=yes?'退出登记':'密码解锁';
+ $('#access').disabled=!state.editAccess.configured||saving;
+ $('#privatePanel').hidden=!yes;
+ $('#submit').disabled=!state.initialized||saving||!!pending;
+ $('#retry').hidden=!pending;
+ $('#retry').disabled=saving;
+}
+function clearPrivate(){privateData={loans:[],legacy:[],receipts:[]};$('#receipts').replaceChildren();$('#loan').replaceChildren();$('#loanTip').textContent='';}
+function clearSession(){if(session?.issuer==='dingtalk'){$('#person').value='';$('#person').readOnly=false;}session=null;clearTimeout(expiryTimer);clearPrivate();syncLock();updateFields();}
+async function loadPrivate(){
+ if(!isEditor())return;
+ try{const current=session,info=await api('/api/movement/private',{},auth());if(session!==current||!isEditor())return;privateData=info;renderReceipts();updateFields();}
+ catch(e){if(e.status===403)clearSession();else note(e.message,true);}
+}
+async function loadState(){
+ const next=await api('/api/state');
+ state=next;
+ if(session&&!isEditor())clearSession();
+ $('#connection').textContent=state.initialized?'云端已同步':'台账正在初始化';$('#version').textContent='云端版本 '+state.version;
+ if(chosen&&!get(chosen))chosen='';
+ renderSearch();updateFields();syncLock();
+}
+function renderSearch(){
+ const q=query.value.trim().normalize('NFKC').toLowerCase(),code=parseCode(query.value);
+ const list=state.items.filter(i=>!i.archivedAt&&(!q||i.code===code||[i.code,i.name,i.spec,i.category,...i.positions.map(p=>p.place)].join(' ').normalize('NFKC').toLowerCase().includes(q))).slice(0,q?30:8);
+ $('#matches').innerHTML=list.length?list.map(i=>'<button type="button" class="search-result" data-code="'+esc(i.code)+'"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+esc(i.spec||'无规格')+' · '+esc(i.mode)+' · 可用 '+sum(i,'ready')+' '+esc(i.unit)+'</span></button>').join(''):'<p class="tip">未找到物资，可输入其他编号或名称。</p>';
+ if(chosen&&query.value===chosen)$('#matches').hidden=true;else $('#matches').hidden=false;
+}
+function selectItem(code){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return;}
+ chosen=code;newMode=false;query.value=code;$('#matches').hidden=true;updateFields();}
+function renderReceipts(){
+ if(!isEditor())return;
+ const r=privateData.receipts;
+ $('#receipts').innerHTML=r.length?r.map(x=>'<article class="receipt"><strong>'+esc(actions[x.action]||x.action)+' · '+esc(x.code)+' · '+esc(x.quantity)+'</strong><small>M-'+String(x.version).padStart(6,'0')+' · '+esc(new Date(x.at).toLocaleString('zh-CN'))+'</small><small>'+esc(x.person)+' · '+esc(x.place)+(x.note?' · '+esc(x.note):'')+(x.borrower&&x.borrower!==x.person?' · 原借用人 '+esc(x.borrower):'')+(x.due?' · 应还 '+esc(x.due):'')+'</small></article>').join(''):'<p class="tip">暂无登记记录。</p>';
+}
+function loanChoices(code){
+ const loans=privateData.loans.filter(l=>l.code===code).map(l=>({id:l.id,source:l.source,outstanding:l.outstanding,label:l.person+' · '+l.source+' · 未还 '+l.outstanding+' · '+l.due}));
+ const legacy=privateData.legacy.filter(l=>l.code===code).map(l=>({id:'legacy:'+l.source,source:l.source,outstanding:l.outstanding,label:'期初待核 · '+l.source+' · 未还 '+l.outstanding}));
+ return [...loans,...legacy];
+}
+function updateFields(){
+ const i=get(chosen),isNew=action==='in'&&newMode,oldPlace=$('#place').value,oldLoan=$('#loan').value;
+ $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
+ $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;
+ $('#itemSummary').hidden=!i||isNew;
+ if(i&&!isNew)$('#itemSummary').innerHTML='<strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>';
+ const isReturn=action==='return',isBorrow=action==='borrow';
+ $('#loanBlock').hidden=!isReturn;$('#conditionBlock').hidden=!isReturn;$('#dueBlock').hidden=!isBorrow;
+ $('#due').required=isBorrow;$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
+ $('#submit').textContent='确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':'存放库位';
+ const choices=isReturn&&isEditor()?loanChoices(chosen):[];
+ setOptions($('#loan'),choices.map(x=>[x.id,x.label]),oldLoan,isEditor()?'请选择借单':'先解锁编辑');
+ const loan=choices.find(c=>c.id===$('#loan').value);
+ $('#loanTip').textContent=isReturn?(isEditor()?(loan?'最多可还 '+loan.outstanding+' '+(i?.unit||''):'请选择未结借单'):'解锁后查看借单及期初外借'):'';
+ let opts=[];
+ if(isNew||action==='in'||isReturn){
+  const existing=i?.positions.map(p=>p.place).filter(p=>!retired(p))||[];
+  opts=[...new Set([...existing,...locationIds])].map(p=>[p,p]);
+  setOptions($('#place'),opts,oldPlace||loan?.source,'请选择库位');
+ }else if(i){
+  opts=i.positions.filter(p=>p.ready>0).map(p=>[p.place,p.place+' · 可用 '+p.ready+' '+i.unit]);
+  setOptions($('#place'),opts,oldPlace,'请选择有库存的库位');
+ }else setOptions($('#place'),[],oldPlace,'先选择物资');
+ let max=100000000;
+ if(isNew&&$('#newMode').value==='逐件借还')max=1;
+ else if(i){
+  if(isReturn&&loan)max=loan.outstanding;
+  else if(action==='out'||action==='borrow')max=i.positions.find(p=>p.place===$('#place').value)?.ready||1;
+  else if(action==='in'&&i.mode==='逐件借还')max=Math.max(1,1-sum(i,'ready')-sum(i,'hold')-sum(i,'away'));
+ }
+ $('#quantity').max=String(Math.max(1,max));
+ $('#note').required=(isReturn&&!!loan?.id.startsWith('legacy:'))||(action==='out'&&i?.mode!=='消耗领用');
+ $('#note').placeholder=$('#note').required?'请填写原因或核对说明':'选填';
+}
+function changeAction(a){if(saving||pending)return;action=a;newMode=false;$('#actions').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action===a)));updateFields();}
+async function useSession(s){session=s;state.editAccess.generation=s.generation;clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{clearSession();note('登记会话已到期，请重新验证。',true)},Math.max(0,(s.expires-Date.now()/1000)*1000));if(s.issuer==='dingtalk'&&s.person){$('#person').value=s.person;$('#person').readOnly=true;}syncLock();await loadState();await loadPrivate();}
+function requestEditor(){if(typeof dingCfg!=='undefined'&&dingCfg?.configured&&(dingEntry!==null||/DingTalk/i.test(navigator.userAgent)))verifyDingtalk();else openUnlock();}
+function openUnlock(){if(!state.editAccess.configured){note('管理员尚未设置编辑密码，当前仅可查看。',true);return;}if(!unlock.open)unlock.showModal();$('#password').focus();}
+$('#access').onclick=async()=>{if(!isEditor()){openUnlock();return;}const h=auth();clearSession();if(typeof showDingStatus==='function')showDingStatus('当前已退出登记，请重新验证。');try{await api('/api/logout',{},h);}catch{}note('编辑已锁定。');};
+$('#cancelUnlock').onclick=()=>unlock.close();
+unlock.addEventListener('close',()=>{$('#password').value='';$('#unlockError').textContent='';});
+$('#unlockForm').onsubmit=async e=>{
+ e.preventDefault();const button=$('#unlockSubmit');if(button.disabled)return;button.disabled=true;$('#unlockError').textContent='';
+ let pw=$('#password').value;
+ try{
+  const c=await api('/api/edit-access');if(!c.configured)throw Error('管理员尚未设置密码');
+  const proof=await StockEditCrypto.derive(pw,c.salt,c.iterations);pw='';$('#password').value='';
+  if(!unlock.open)return;const s=await api('/api/session',{salt:c.salt,proof,generation:c.generation});
+  if(!unlock.open){try{await api('/api/logout',{}, {'X-Edit-Session':s.session,'X-Edit-CSRF':s.csrf});}catch{}return;}
+  session=s;state.editAccess=c;clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{clearSession();note('编辑会话已到期，请重新解锁。',true)},Math.max(0,(s.expires-Date.now()/1000)*1000));
+  unlock.close();syncLock();await loadState();await loadPrivate();note(pending?'已解锁，请核对／重试同一单':'已解锁，可以登记物资。');
+ }catch(err){$('#unlockError').textContent=err.message;}finally{pw='';$('#password').value='';button.disabled=false;}
+};
+function payload(){
+ const isNew=action==='in'&&newMode,i=get(chosen);
+ if(!isNew&&!i)throw Error('请先扫描或选择物资');
+ const p={action,code:isNew?'':chosen,place:$('#place').value,quantity:Number($('#quantity').value),person:$('#person').value.trim(),note:$('#note').value.trim(),version:state.version,request:crypto.randomUUID().replaceAll('-','')};
+ if(!p.place||!p.person||!Number.isSafeInteger(p.quantity)||p.quantity<1)throw Error('请核对库位、数量和登记人');
+ if(isNew){p.newItem={name:$('#newName').value.trim(),category:$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value};if(!p.newItem.name||!p.newItem.category||!p.newItem.unit)throw Error('请填写新物资名称、分类和计量单位');}
+ if(action==='borrow'){if(i.mode==='消耗领用')throw Error('消耗品请选择出库');p.due=$('#due').value;if(!p.due)throw Error('请选择预计归还日期');}
+ if(action==='return'){
+  const l=loanChoices(chosen).find(x=>x.id===$('#loan').value);if(!l)throw Error('请选择未结借单');if(p.quantity>l.outstanding)throw Error('归还数量超过未还余额');p.loanId=l.id.startsWith('legacy:')?'':l.id;p.source=l.source;p.condition=$('#condition').value;
+ }
+ return p;
+}
+async function sendPending(){
+ if(saving||!pending)return;
+ if(!isEditor()){requestEditor();return;}
+ saving=true;syncLock();
+ try{
+  const r=await api('/api/movement',pending,auth());
+  pending=null;$('#quantity').value='1';$('#note').value='';chosen=r.code;newMode=false;query.value=r.code;
+  note('登记成功 · '+r.receipt+'\n'+r.code+' · 可用 '+r.ready+' / 待检 '+r.hold+' / 外借 '+r.away+(r.outstanding!==null&&r.outstanding!==undefined?' · 本借单未还 '+r.outstanding:''));
+  await loadState();await loadPrivate();
+ }catch(e){
+  if(e.status===403){clearSession();note('编辑已锁定；重新解锁后核对／重试同一单。',true);}
+  else if([400,409,413,415].includes(e.status)){pending=null;note(e.message+'。请核对后重新提交。',true);try{await loadState();await loadPrivate();}catch{}}
+  else note('暂时无法确认登记结果。请点击“核对／重试同一单”，不要新建重复登记。'+(e.status===429?' 请稍后重试。':''),true);
+ }finally{saving=false;syncLock();}
+}
+form.onsubmit=e=>{
+ e.preventDefault();if(saving||pending)return;
+ if(!isEditor()){requestEditor();return;}
+ try{pending=payload();sendPending();}catch(err){pending=null;note(err.message,true);}
+};
+$('#retry').onclick=()=>sendPending();
+$('#actions').onclick=e=>{const b=e.target.closest('[data-action]');if(b)changeAction(b.dataset.action);};
+$('#newToggle').onclick=()=>{if(saving||pending)return;newMode=!newMode;updateFields();};
+$('#matches').onclick=e=>{const b=e.target.closest('[data-code]');if(b&&!pending&&!saving)selectItem(b.dataset.code);};
+query.oninput=()=>{if(pending||saving)return;chosen='';const code=parseCode(query.value);if(code&&get(code))selectItem(code);else{renderSearch();updateFields();}};
+query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const code=parseCode(query.value);if(code&&get(code))selectItem(code);}};
+for(const s of ['#place','#loan','#newMode'])$(s).onchange=()=>updateFields();
+$('#refreshPrivate').onclick=async()=>{try{await loadState();await loadPrivate();}catch(e){note(e.message,true);}};
+function stopCamera(){clearInterval(scanTimer);scanTimer=0;if(scanStream){scanStream.getTracks().forEach(t=>t.stop());scanStream=null;}$('#camera').srcObject=null;$('#camera').hidden=true;}
+function decodeImage(source,w,h){
+ const scale=Math.min(1,1100/Math.max(w,h));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(source,0,0,canvas.width,canvas.height);
+ const pix=ctx.getImageData(0,0,canvas.width,canvas.height);return window.jsQR?.(pix.data,pix.width,pix.height,{inversionAttempts:'attemptBoth'})?.data||'';
+}
+function acceptScan(text){const c=parseCode(text);if(!c){$('#scanHint').textContent='不是本实验室有效物资标签，请重新扫描。';return false;}if(!get(c)){$('#scanHint').textContent='台账未找到编号 '+c+'，请核对标签。';return false;}
+ selectItem(c);stopCamera();scanDialog.close();note('已识别物资 '+c+'，请核对后提交。');return true;}
+$('#scan').onclick=()=>{if(!pending&&!saving){scanDialog.showModal();$('#scanHint').textContent='请选择摄像头扫描，或拍照识别。';}};
+$('#closeScan').onclick=()=>scanDialog.close();scanDialog.addEventListener('close',stopCamera);
+$('#startCamera').onclick=async()=>{
+ stopCamera();try{
+  if(!navigator.mediaDevices?.getUserMedia)throw Error('当前浏览器不支持直接摄像头扫描');
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});if(!scanDialog.open){stream.getTracks().forEach(t=>t.stop());return;}scanStream=stream;
+  const video=$('#camera');video.srcObject=stream;video.hidden=false;await video.play();$('#scanHint').textContent='将物资二维码放入画面，保持稳定。';
+  scanTimer=setInterval(()=>{if(!video.videoWidth||!scanDialog.open)return;try{const text=decodeImage(video,video.videoWidth,video.videoHeight);if(text)acceptScan(text);}catch{}},300);
+ }catch{stopCamera();$('#scanHint').textContent='无法开启相机，请拍照或选择二维码图片，也可手动搜索。';}
+};
+$('#scanImage').onchange=async e=>{
+ const f=e.target.files?.[0];e.target.value='';if(!f)return;
+ if(f.size>20*1024*1024){$('#scanHint').textContent='图片太大，请选择小于20MB的图片。';return;}
+ const u=URL.createObjectURL(f);
+ try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=u;});const text=decodeImage(img,img.naturalWidth,img.naturalHeight);if(text)acceptScan(text);else $('#scanHint').textContent='未识别到二维码，请拍清楚标签并重试。';}
+ catch{$('#scanHint').textContent='图片无法读取，请重试。';}finally{URL.revokeObjectURL(u);}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();else if(!saving&&!pending)loadState().then(loadPrivate).catch(()=>{});});
+window.addEventListener('pagehide',()=>stopCamera());
+setInterval(async()=>{if(document.hidden||!session)return;try{const cfg=await api('/api/edit-access');if(session&&session.generation!==cfg.generation){state.editAccess=cfg;clearSession();note('编辑权限已更新，请重新解锁',true);}}catch{}},30000);
+$('#due').min=new Date(Date.now()+8*3600000).toISOString().slice(0,10);$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);
+syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(()=>{$('#connection').textContent='云端连接失败';note('无法连接云端，刷新后重试。',true);});

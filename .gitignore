@@ -36,3 +36,14 @@
 !assets/QR-LICENSE.txt
 !scripts/test-labels.mjs
 !scripts/test-online-embed.mjs
+
+# Standalone GitHub registration entry; only these reviewed static assets are published.
+!movement.html
+!movement-assets/
+!movement-assets/movement.css
+!movement-assets/auth-crypto.js
+!movement-assets/jsqr.js
+!movement-assets/JSQR-LICENSE.txt
+!movement-assets/locations.js
+!movement-assets/form.js
+!movement-assets/dingtalk.js
