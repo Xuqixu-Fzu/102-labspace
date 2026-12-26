@@ -181,7 +181,7 @@ function detail(id){
     ${entries.map(b=>{
       const key=i.code+'|'+b.place;
       const acts=admin()&&!old&&b.ready?(i.mode===modes[2]?['issue']:['borrow']):[];
-      if(admin()&&!old)acts.push(...(i.mode!==modes[0]?['add']:[]),'count',...(b.ready?['move','inspect']:[]),...(b.hold?['release','scrap']:[]));
+      if(admin()&&!old)acts.push('add','count',...(b.ready?['move','inspect']:[]),...(b.hold?['release','scrap']:[]));
       return `<section class="part"><div class="line"><b>${esc(where(b.place))}</b>${link(b.place)}</div>
         <p>可用 ${b.ready} ${esc(i.unit)}　 /　借出 ${away(b)}　 /　待检 ${b.hold}</p>
         <div class="tools">${acts.map(a=>btn(a,actions[a],key,['issue','borrow'].includes(a)?'primary':'')).join('')}</div></section>`;
@@ -221,11 +221,11 @@ function edit(a,id){
       field('物资名称','name',i.name,'required maxlength="60"')+
       field('分类','category',i.category,'required list="cat" maxlength="32" placeholder="选择或输入分类"')+`<datalist id="cat">${options(cats)}</datalist>`+
       field('规格 / 型号（含单位）','spec',i.spec,'maxlength="100"')+field('归属','owner',i.owner,'maxlength="40"')+field('搜索别名','alias',i.alias,'maxlength="80"')+
-      (newItem?select('管理方式','mode',modes,modes[1])+field('基本单位','unit','件','required maxlength="8"')+select('存放位置','place',placeOpts(),position)+quantity(1,0,null,'初始在库数量')+'<p class="wide">按量入库不设固定数量上限；逐件借还是一件一码，同编号多件请选择按量借还。</p>'+note('建档备注',false):''),a,{code:i.code});
+      (newItem?select('管理方式','mode',modes,modes[1])+field('基本单位','unit','件','required maxlength="8"')+select('存放位置','place',placeOpts(),position)+quantity(1,0,null,'初始在库数量')+'<p class="wide">同规格、同管理方式的物资可共用编号和二维码，多件入库时填写实际数量。正式分类编号由在线台账分配。</p>'+note('建档备注',false):''),a,{code:i.code});
     return;
   }
   if(a==='batch'){
-    show('批量建档',`<p class="wide">从 Excel 复制数据行，不含标题，每行 8 列。管理方式请用逐件借还、按量借还或消耗领用。单件每行数量为 1。</p>
+    show('批量建档',`<p class="wide">从 Excel 复制数据行，不含标题，每行 8 列。管理方式请用逐件借还、按量借还或消耗领用。同一编号的相同物资可登记多件。</p>
     <b class="wide">编号　名称　分类　规格　单位　管理方式　库位码　数量</b>
     <textarea id="tsv" required class="wide" rows="6" placeholder="粘贴以制表符分隔的数据"></textarea><div class="wide" id="preview"></div>`,a,{},'预检');
     return;
@@ -242,7 +242,7 @@ function edit(a,id){
     inputs=quantity(1,1,b.ready)+field('使用人姓名','borrower','','required maxlength="32" list="people" placeholder="填写或选择姓名"')+'<datalist id="people">'+options(S.users.filter(u=>!u.admin).map(u=>u.name))+'</datalist>'+
       field('用途 / 使用台架','purpose','','required maxlength="100"')+(a==='borrow'?field('预计归还日期','due','',`required min="${S.today}"`,'date'):'');
   }else if(a==='count'){
-    inputs=quantity(b.ready,0,i.mode===modes[0]?1:null,'实盘可用量（不含待检、外借）')+note('盘点说明（必填）');
+    inputs=quantity(b.ready,0,null,'实盘可用量（不含待检、外借）')+note('盘点说明（必填）');
   }else if(a==='move'){
     inputs=quantity(1,1,b.ready)+select('目标库位','target',placeOpts().filter(([x])=>x!==p))+note('移位备注',false);
   }else{
@@ -255,7 +255,7 @@ function preview(){
   const seen=new Set(S.items.map(i=>i.code));
   const result=rows.map((r,i)=>{
     const [raw,name,category,spec,unit,mode,placeId,qty]=r,code=raw.toUpperCase();
-    if(r.length!==8||!name||!category||!unit||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||seen.has(code)||!modes.includes(mode)||!place(placeId)||bound(placeId)!==placeId||!/^\d+$/.test(qty)||!Number.isSafeInteger(Number(qty))||(mode===modes[0]&&Number(qty)!==1))throw Error('第 '+(i+1)+' 行有空值、重复编号或无效的列值');
+    if(r.length!==8||!name||!category||!unit||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||seen.has(code)||!modes.includes(mode)||!place(placeId)||bound(placeId)!==placeId||!/^\d+$/.test(qty)||!Number.isSafeInteger(Number(qty)))throw Error('第 '+(i+1)+' 行有空值、重复编号或无效的列值');
     seen.add(code);
     return {code,name,category,spec,unit,mode,place:placeId,qty,expectedLayer:layer(placeId).id};
   });
@@ -328,8 +328,7 @@ document.addEventListener('change',async e=>{
   if(el.id==='restore'&&el.files.length){try{stockStore.restore(await el.files[0].text());await load();notify('恢复完成');}catch(e){notify(e.message);}return;}
   if(el.name==='target'&&$('#change [name=slot]'))$('#change [name=slot]').innerHTML=options(slotsFor(el.value));
   if(el.name==='mode'&&pending?.action==='create'){
-    const input=$('#change [name=qty]');if(el.value===modes[0])input.max=1;else input.removeAttribute('max');
-    if(el.value===modes[0])input.value=1;
+    const input=$('#change [name=qty]');if(input)input.removeAttribute('max');
   }
   if(!el.closest('.filters')||el.tagName!=='SELECT')return;
   if(el.id==='position')position=el.value;

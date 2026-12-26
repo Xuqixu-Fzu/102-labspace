@@ -178,7 +178,7 @@ async function loadPrivate(){
 }
 async function loadState(){
  const next=await api('/api/state');
- state=next;
+ state=next;syncNewCategories();
  if(session&&!isEditor())clearSession();
  $('#connection').textContent=state.initialized?'云端已同步':'台账正在初始化';$('#version').textContent='云端版本 '+state.version;
  if(chosen&&(!get(chosen)||(action==='inspect'&&!ToolInspection.eligible(get(chosen))))){chosen='';query.value='';}
@@ -224,10 +224,27 @@ function loanChoices(code){
  const legacy=privateData.legacy.filter(l=>l.code===code).map(l=>({id:'legacy:'+l.source,source:l.source,outstanding:l.outstanding,label:'期初待核 · '+l.source+' · 未还 '+l.outstanding}));
  return [...loans,...legacy];
 }
+const identityKey=v=>String(v??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+const newIdentity=()=>({name:$('#newName').value.trim(),category:$('#newCategory').value==='__new_category__'?$('#newCustomCategory').value.trim():$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value});
+const matchingNew=i=>i.name&&i.category&&i.unit?state.items.filter(x=>!x.archivedAt&&['name','category','spec','unit','mode'].every(k=>identityKey(x[k])===identityKey(i[k]))):[];
+function syncNewCategories(){
+ const select=$('#newCategory'),old=select.value,entries=[...new Set(['液压元件','仪器与传感器','工具','接头与紧固件','密封件','电气电子','防护与清洁','其他',...state.items.map(i=>i.category).filter(Boolean)])];
+ setOptions(select,[...entries.map(x=>[x,x]),['__new_category__','自定义分类…']],old,'请选择');
+}
+function refreshNewIdentity(){
+ const active=action==='in'&&newMode,custom=active&&$('#newCategory').value==='__new_category__';
+ $('#newCustomCategoryLabel').hidden=!custom;$('#newCustomCategory').disabled=!custom;$('#newCustomCategory').required=custom;
+ const box=$('#newIdentityMatches');if(!active){box.hidden=true;return;}
+ const i=newIdentity(),matches=matchingNew(i),preview=state.nextCodes&&Object.hasOwn(state.nextCodes,i.category)?state.nextCodes[i.category]:'';
+ $('#newCodePreview').textContent=matches.length?'发现相同物资。请选择已有编号补入，保留同一个二维码。':i.category?(preview?'预计新编号：'+preview+'（保存时由云端确认）':'保存时自动分配该分类的编号'):'先选择物资分类，自动分配分类编号';
+ box.hidden=!matches.length;box.innerHTML=matches.length?'<p class="tip">已有同分类、名称、规格、单位和管理方式的档案：</p>'+matches.map(x=>'<button type="button" data-existing-code="'+esc(x.code)+'" class="search-result"><strong>'+esc(x.code)+' · '+esc(x.name)+'</strong><small>在册 '+(sum(x,'ready')+sum(x,'hold')+sum(x,'away'))+' '+esc(x.unit)+' · 使用该编号入库</small></button>').join(''):'';
+}
+$('#newIdentityMatches').onclick=e=>{const b=e.target.closest('[data-existing-code]');if(b&&!saving&&!pending&&!inspectionPending){const selected=$('#place').value;selectItem(b.dataset.existingCode,selected);note('已选择原编号，入库将增加数量，不另建二维码。');}};
+for(const id of ['newName','newSpec','newUnit','newCategory','newCustomCategory','newMode']){$('#'+id).addEventListener('input',refreshNewIdentity);$('#'+id).addEventListener('change',refreshNewIdentity);}
 function updateFields(preferredPlace=''){
  const i=get(chosen),isNew=action==='in'&&newMode,oldPlace=preferredPlace||$('#place').value,oldLoan=$('#loan').value;
  $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
- $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;
+ $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;refreshNewIdentity();
  $('#itemSummary').hidden=!i||isNew;
  if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true)+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
  const isReturn=action==='return',isBorrow=action==='borrow',isInspect=action==='inspect';
@@ -259,14 +276,12 @@ function updateFields(preferredPlace=''){
   setOptions($('#place'),opts,oldPlace,'请选择有库存的库位');
  }else setOptions($('#place'),[],oldPlace,'先选择物资');
  let max=null;
- const single=action==='in'&&(isNew?$('#newMode').value==='逐件借还':i?.mode==='逐件借还');
- if(single)max=1;
- else if(i){
+ if(i){
   if(isReturn&&loan)max=loan.outstanding;
   else if(action==='out'||action==='borrow')max=i.positions.find(p=>p.place===$('#place').value)?.ready||1;
  }
  if(max===null)$('#quantity').removeAttribute('max');else $('#quantity').max=String(Math.max(1,max));
- $('#quantityHint').textContent=single?'逐件借还是一件一码；同编号多件请使用按量借还。':action==='in'?'按量入库不设固定数量上限，请填写正整数。':isReturn?'不得超过该借单未还数量。':'不得超过所选库位可用数量。';
+ $('#quantityHint').textContent=action==='in'?'同规格多件共用一个二维码，填写实际入库件数。':isReturn?'按实际归还件数登记，不得超过借单未还数量。':'按实际件数登记，不得超过所选库位可用数量。';
  $('#note').required=(isReturn&&!!loan?.id.startsWith('legacy:'))||(action==='out'&&i?.mode!=='消耗领用');
  $('#note').placeholder=$('#note').required?'请填写原因或核对说明':'选填';
 }
@@ -366,7 +381,7 @@ function payload(){
  if(!isNew&&!i)throw Error('请先扫描或选择物资');
  const p={action,code:isNew?'':chosen,place:$('#place').value,quantity:/^\d+$/.test($('#quantity').value)?Number($('#quantity').value):NaN,person:$('#person').value.trim(),note:$('#note').value.trim(),version:state.version,request:crypto.randomUUID().replaceAll('-','')};
  if(!Number.isSafeInteger(p.quantity)||p.quantity<1)throw Error('数量须为正整数且在安全精度范围内');if(!p.place||!p.person)throw Error('请核对库位和登记人');
- if(isNew){p.newItem={name:$('#newName').value.trim(),category:$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value};if(!p.newItem.name||!p.newItem.category||!p.newItem.unit)throw Error('请填写新物资名称、分类和计量单位');}
+ if(isNew){p.newItem=newIdentity();if(!p.newItem.name||!p.newItem.category||!p.newItem.unit)throw Error('请填写新物资名称、分类和计量单位');if(matchingNew(p.newItem).length)throw Error('已有相同物资，请点击匹配档案并使用原编号入库');}
  if(action==='borrow'){if(i.mode==='消耗领用')throw Error('消耗品请选择出库');p.due=$('#due').value;if(!p.due)throw Error('请选择预计归还日期');}
  if(action==='return'){
   const l=loanChoices(chosen).find(x=>x.id===$('#loan').value);if(!l)throw Error('请选择未结借单');if(p.quantity>l.outstanding)throw Error('归还数量超过未还余额');p.loanId=l.id.startsWith('legacy:')?'':l.id;p.source=l.source;p.condition=$('#condition').value;

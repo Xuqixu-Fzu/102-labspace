@@ -56,10 +56,6 @@
     for(const o of s.orders.filter(o=>o.due))total=safeAdd(total,o.leftQty);
     for(const o of s.orders)check(Number.isSafeInteger(o.id)&&o.id>0&&/^(|\d{4}-\d\d-\d\d)$/.test(o.due)&&o.leftQty<=o.qty&&s.users.some(u=>u.id===o.user),'单据信息无效');
     for(const e of s.events)check((!e.code||code(e.code)===e.code)&&(!e.ref||Number.isSafeInteger(e.ref))&&Number.isSafeInteger(e.qty),'流水错误');
-    for(const i of s.items.filter(i=>i.mode==='逐件借还')){
-      const total=s.balances.filter(b=>b.code===i.code).reduce((n,b)=>n+b.ready+b.hold,0)+s.orders.filter(o=>o.code===i.code).reduce((n,o)=>n+o.leftQty,0);
-      check(total<=1,'单件物资已在库或外借');
-    }
     return s;
   }
   function apply(s,b){
@@ -112,7 +108,7 @@
       const r=row(id);r.ready=d>=0?safeAdd(r.ready,d):r.ready+d;r.hold=h>=0?safeAdd(r.hold,h):r.hold+h;r.rev++;
       check(Number.isSafeInteger(r.ready)&&Number.isSafeInteger(r.hold)&&r.ready>=0&&r.hold>=0,'库存不足或超出安全整数范围，请刷新核对');
     };
-    if(a==='create'){check(b.mode!=='逐件借还'||n===1,'逐件借还是一件一码；同编号多件请使用按量借还');change(p,n);return record('建档入库',n,'',p);}
+    if(a==='create'){change(p,n);return record('建档入库',n,'',p);}
     check(i&&row(p),'记录已变化，请刷新');
     if(a==='borrow'||a==='issue'){
       const name=text(b.borrower,32),purpose=text(b.purpose),due=a==='borrow'?b.due:'';
@@ -138,7 +134,6 @@
       const x={inspect:['送检',-n,n],release:['验收合格',n,-n],scrap:['报废',0,-n],add:['补货',n,0]}[a];
       check(x,'不支持此操作');change(p,x[1],x[2]);record(x[0],n,p);
     }
-    if(i.mode==='逐件借还'&&['move','return'].includes(a)&&p!==b.target)s.balances=s.balances.filter(x=>x!==row(p));
   }
   function snapshot(s,shared=false){
     const away=[];
