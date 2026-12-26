@@ -2,7 +2,7 @@
 // registration page. SDK/environment detection selects the client API only;
 // the server independently verifies the code, organization and app visibility.
 'use strict';
-let dingCfg=null,dingBusy=false,dingSdkPromise=null;
+let dingCfg=null,dingBusy=false,dingSdkPromise=null,dingAttempt=0,dingManualPassword=false;
 const dingStatus=$('#dingStatus'),dingLogin=$('#dingLogin');
 const dingParams=new URLSearchParams(location.search);
 const dingEntry=[...dingParams].find(([k])=>k.toLowerCase()==='corpid')?.[1]??null;
@@ -10,11 +10,13 @@ const dingUA=navigator.userAgent;
 const dingContext=dingEntry!==null||/DingTalk/i.test(dingUA);
 function showDingStatus(message,show=true){dingStatus.hidden=!show;dingStatus.textContent=message;}
 function refreshDingButton(){
- const yes=isEditor()&&session.issuer==='dingtalk';
- // Keep a retry action when mobile network/config is temporarily unavailable.
+ const yes=isEditor();
+ // One verified session at a time. Password remains a separate visible action
+ // even if the first cloud request has not established configuration.
  dingLogin.hidden=!(dingCfg?.configured||(!dingCfg&&dingContext))||yes;
- dingLogin.disabled=dingBusy||saving;
+ dingLogin.disabled=dingBusy||saving||pinBusy||unlock.open;
 }
+function cancelDingAttempt(){dingManualPassword=true;dingAttempt++;if(dingBusy)showDingStatus('已选择密码解锁；钉钉免登可稍后重试。');}
 function sdk(){
  const usable=dd=>typeof dd?.requestAuthCode==='function'||typeof dd?.runtime?.permission?.requestAuthCode==='function';
  if(usable(window.dd))return Promise.resolve(window.dd);
@@ -74,13 +76,14 @@ function invokeAuth(call,config,legacy){
   }catch(e){finish(false,e);}
  });
 }
-async function dingCode(config){
- const dd=await sdk(),permission=dd?.runtime?.permission;
+async function dingCode(config,active=()=>true){
+ const ensure=()=>{if(!active())throw Error('已切换为密码解锁');};
+ const dd=await sdk(),permission=dd?.runtime?.permission;ensure();
  const modern=typeof dd?.requestAuthCode==='function'?dd.requestAuthCode.bind(dd):null;
  const legacy=typeof permission?.requestAuthCode==='function'?permission.requestAuthCode.bind(permission):null;
  if(!modern&&!legacy)throw Error('当前容器不支持钉钉网页免登，请从正式工作台应用打开。');
  const mobile=mobileBridge(dd);
- if(mobile){showDingStatus('正在连接手机钉钉…');await bridgeReady(dd);}
+ if(mobile){showDingStatus('正在连接手机钉钉…');await bridgeReady(dd);ensure();}
  let preferLegacy=!modern;
  if(mobile&&modern&&legacy){
   const version=dd?.env?.version||dingUA.match(/DingTalk\/(\d+(?:\.\d+)+)/i)?.[1];
@@ -89,42 +92,44 @@ async function dingCode(config){
    try{const caps=await Promise.race([dd.checkJsApi({jsApiList:['requestAuthCode']}),new Promise(resolve=>setTimeout(()=>resolve(null),2000))]);preferLegacy=caps?.requestAuthCode===false;}catch{}
   }
  }
- showDingStatus('正在获取钉钉授权码…');
+ ensure();showDingStatus('正在获取钉钉授权码…');
  if(preferLegacy&&legacy)return invokeAuth(legacy,config,true);
  try{return await invokeAuth(modern,config,false);}
  catch(e){
   // Only an explicit unsupported API can trigger legacy. No retry for
   // cancellation, timeout, organization/permission failure, or a code that
   // has already reached the server. The same server checks remain mandatory.
-  if(mobile&&legacy&&e.unsupported){showDingStatus('正在使用手机兼容登录…');return invokeAuth(legacy,config,true);}
+  if(mobile&&legacy&&e.unsupported){ensure();showDingStatus('正在使用手机兼容登录…');return invokeAuth(legacy,config,true);}
   throw e;
  }
 }
 async function verifyDingtalk(){
- if(dingBusy||saving||isEditor())return;
+ if(dingBusy||saving||pinBusy||unlock.open||isEditor())return;
  if(window.top!==window.self){showDingStatus('请从钉钉工作台直接打开登记页。');return;}
- dingBusy=true;refreshDingButton();
+ dingManualPassword=false;const attempt=++dingAttempt;dingBusy=true;refreshDingButton();
+ const current=()=>attempt===dingAttempt&&!unlock.open&&!pinBusy&&!isEditor();
  try{
   showDingStatus('正在读取组织登录配置…');
-  dingCfg=await api('/api/dingtalk/config');
+  dingCfg=await api('/api/dingtalk/config');if(!current())return;
   if(!dingCfg.configured){showDingStatus('管理员尚未启用钉钉免登；库存可浏览，修改仍需原编辑密码。');return;}
-  if(dingEntry&&dingEntry!=='$CORPID$'&&dingEntry!==dingCfg.corpId){showDingStatus('当前组织与实验室应用不匹配，请从正确组织的工作台打开。');return;}
-  const code=await dingCode(dingCfg);
+  if(dingEntry&&dingEntry!=='$CORPID$'&&dingEntry!==dingCfg.corpId){dingManualPassword=true;showDingStatus('当前组织与实验室应用不匹配，请从正确组织的工作台打开，或使用编辑密码解锁。');return;}
+  const code=await dingCode(dingCfg,current);if(!current())return;
   showDingStatus('正在验证组织账号和应用权限…');
   const s=await api('/api/dingtalk/session',{corpId:dingCfg.corpId,code});
   if(s.issuer!=='dingtalk'||typeof s.session!=='string'||typeof s.csrf!=='string')throw Error('钉钉登录未获得服务端授权');
+  if(!current()){try{await api('/api/logout',{}, {'X-Edit-Session':s.session,'X-Edit-CSRF':s.csrf});}catch{}return;}
   try{await useSession(s);}catch(e){if(isEditor()&&session?.issuer==='dingtalk'){showDingStatus('钉钉账号已验证，但台账刷新失败，请检查网络后重新进入。');return;}throw e;}
   if(!isEditor()||session?.issuer!=='dingtalk')throw Error('钉钉授权会话已失效，请重新验证。');
   showDingStatus(s.person?'钉钉账号已验证：'+s.person+'，可直接登记。':'钉钉账号已验证，请填写登记姓名。');
   note(pending?'已验证，请核对／重试同一单':'已验证钉钉账号，可以直接登记。');
- }catch(e){showDingStatus(e.message||'钉钉认证未通过');}finally{dingBusy=false;refreshDingButton();}
+ }catch(e){if(attempt===dingAttempt){dingManualPassword=true;showDingStatus((e.message||'钉钉认证未通过')+(e?.network?'':' 可使用编辑密码解锁。'));}}finally{dingBusy=false;refreshDingButton();}
 }
 dingLogin.onclick=verifyDingtalk;
 api('/api/dingtalk/config').then(c=>{
  dingCfg=c;refreshDingButton();
  if(!c.configured){showDingStatus('管理员尚未启用钉钉免登；库存可浏览，修改仍需原编辑密码。');return;}
  showDingStatus('实验室成员可从钉钉工作台直接免密登记。');
- if(dingContext)verifyDingtalk(); // chooses UI only; never grants access.
+ if(dingContext&&!dingManualPassword)verifyDingtalk(); // chooses UI only; never grants access.
 }).catch(e=>{showDingStatus(e?.network?'暂时无法读取组织登录配置；当前网络下验证需要挂 VPN 后重试。':'暂时无法读取组织登录配置；请点击钉钉免登重试。');refreshDingButton();});
 setInterval(async()=>{
  if(document.hidden||session?.issuer!=='dingtalk')return;

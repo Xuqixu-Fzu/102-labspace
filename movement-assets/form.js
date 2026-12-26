@@ -89,6 +89,7 @@ const actions={in:'入库',out:'出库',borrow:'借取',return:'归还'};
 const locationIds=window.LAB102_LOCATIONS||[],locSet=new Set(locationIds),retired=p=>/^R02-L04-B0[123]$/.test(String(p||'').toUpperCase());
 let state={version:0,items:[],initialized:false,editAccess:{}},privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=false,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
 const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$('#scanDialog');
+let pinAttempt=0,pinBusy=false;
 function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
 function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
 async function api(path,body,extra={}){
@@ -117,7 +118,7 @@ function syncLock(){
  $('#editBadge').textContent=yes?(session.issuer==='dingtalk'?'钉钉已验证':'已解锁'):'只读';
  if(typeof refreshDingButton==='function')refreshDingButton();
  $('#access').textContent=yes?'退出登记':'密码解锁';
- $('#access').disabled=!state.editAccess.configured||saving;
+ $('#access').disabled=saving;
  $('#privatePanel').hidden=!yes;
  $('#submit').disabled=!state.initialized||saving||!!pending;
  $('#retry').hidden=!pending;
@@ -192,22 +193,24 @@ function updateFields(){
 }
 function changeAction(a){if(saving||pending)return;action=a;newMode=false;$('#actions').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.action===a)));updateFields();}
 async function useSession(s){session=s;state.editAccess.generation=s.generation;clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{clearSession();note('登记会话已到期，请重新验证。',true)},Math.max(0,(s.expires-Date.now()/1000)*1000));if(s.issuer==='dingtalk'&&s.person){$('#person').value=s.person;$('#person').readOnly=true;}syncLock();await loadState();await loadPrivate();}
-function requestEditor(){if(typeof dingCfg!=='undefined'&&dingCfg?.configured&&(dingEntry!==null||/DingTalk/i.test(navigator.userAgent)))verifyDingtalk();else openUnlock();}
-function openUnlock(){if(!state.editAccess.configured){note('管理员尚未设置编辑密码，当前仅可查看。',true);return;}if(!unlock.open)unlock.showModal();$('#password').focus();}
+function requestEditor(){if(typeof dingCfg!=='undefined'&&dingCfg?.configured&&!dingManualPassword&&(dingEntry!==null||/DingTalk/i.test(navigator.userAgent)))verifyDingtalk();else openUnlock();}
+function openUnlock(){if(typeof cancelDingAttempt==='function')cancelDingAttempt();if(!unlock.open)unlock.showModal();if(typeof refreshDingButton==='function')refreshDingButton();$('#password').focus();}
 $('#access').onclick=async()=>{if(!isEditor()){openUnlock();return;}const h=auth();clearSession();if(typeof showDingStatus==='function')showDingStatus('当前已退出登记，请重新验证。');try{await api('/api/logout',{},h);}catch{}note('编辑已锁定。');};
 $('#cancelUnlock').onclick=()=>unlock.close();
-unlock.addEventListener('close',()=>{$('#password').value='';$('#unlockError').textContent='';});
+unlock.addEventListener('close',()=>{pinAttempt++;$('#password').value='';$('#unlockError').textContent='';if(typeof refreshDingButton==='function')refreshDingButton();});
 $('#unlockForm').onsubmit=async e=>{
- e.preventDefault();const button=$('#unlockSubmit');if(button.disabled)return;button.disabled=true;$('#unlockError').textContent='';
+ e.preventDefault();const button=$('#unlockSubmit');if(button.disabled||pinBusy||isEditor())return;const attempt=++pinAttempt;
+ pinBusy=true;button.disabled=true;$('#unlockError').textContent='';if(typeof refreshDingButton==='function')refreshDingButton();
+ const current=()=>attempt===pinAttempt&&unlock.open&&!isEditor();
  let pw=$('#password').value;
  try{
-  const c=await api('/api/edit-access');if(!c.configured)throw Error('管理员尚未设置密码');
-  const proof=await StockEditCrypto.derive(pw,c.salt,c.iterations);pw='';$('#password').value='';
-  if(!unlock.open)return;const s=await api('/api/session',{salt:c.salt,proof,generation:c.generation});
-  if(!unlock.open){try{await api('/api/logout',{}, {'X-Edit-Session':s.session,'X-Edit-CSRF':s.csrf});}catch{}return;}
+  const c=await api('/api/edit-access');if(!current())return;if(!c.configured)throw Error('管理员尚未设置密码');
+  const proof=await StockEditCrypto.derive(pw,c.salt,c.iterations);pw='';if(!current())return;$('#password').value='';
+  const s=await api('/api/session',{salt:c.salt,proof,generation:c.generation});
+  if(!current()){try{await api('/api/logout',{}, {'X-Edit-Session':s.session,'X-Edit-CSRF':s.csrf});}catch{}return;}
   session=s;state.editAccess=c;clearTimeout(expiryTimer);expiryTimer=setTimeout(()=>{clearSession();note('编辑会话已到期，请重新解锁。',true)},Math.max(0,(s.expires-Date.now()/1000)*1000));
-  unlock.close();syncLock();await loadState();await loadPrivate();note(pending?'已解锁，请核对／重试同一单':'已解锁，可以登记物资。');
- }catch(err){$('#unlockError').textContent=err.message;}finally{pw='';$('#password').value='';button.disabled=false;}
+  unlock.close();syncLock();try{await loadState();await loadPrivate();note(pending?'已解锁，请核对／重试同一单':'已解锁，可以登记物资。');}catch(err){note('密码已验证，但云端刷新失败。'+(err?.network?err.message:'请刷新后重试。'),true);}
+ }catch(err){if(current())$('#unlockError').textContent=err.message;}finally{pw='';if(attempt===pinAttempt)$('#password').value='';pinBusy=false;button.disabled=false;if(typeof refreshDingButton==='function')refreshDingButton();}
 };
 function payload(){
  const isNew=action==='in'&&newMode,i=get(chosen);

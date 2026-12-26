@@ -10,4 +10,65 @@ body{background:linear-gradient(155deg,#f0e2f4,#fcf8fd 50%,#ebddef)}
 .quiet,.section-title span,#itemSummary{background:linear-gradient(130deg,#f5ebf8,#ebddf2)}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline-color:#84338e}
 
-#dingStatus{font-size:.9rem;line-height:1.5;margin:.4rem 0;color:var(--muted,#526476)}.ding-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ding-actions button{min-height:44px}
+/* Responsive registration header. On phones authentication controls get their
+   own row, leaving the full title intact without shrinking or clipping. */
+.movement-head{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px 20px;padding:16px;background:linear-gradient(145deg,#fff,#f3e6f7);border:1px solid #ddc8e5;border-radius:17px;box-shadow:0 5px 19px #6608740c;min-width:0}
+.movement-head .brand{min-width:0;gap:11px}
+.movement-head .brand .mark{flex-shrink:0}
+.movement-head .brand-copy{min-width:0}
+.movement-head .brand h1{font-size:clamp(19px,4.5vw,23px);line-height:1.25;white-space:nowrap;letter-spacing:.01em;margin:0 0 5px}
+.movement-head #connection{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.movement-head .ding-actions{display:flex;flex-wrap:nowrap;justify-content:flex-end;align-items:center;gap:8px;min-width:0}
+.movement-head .ding-actions button{white-space:nowrap;min-height:44px;padding:10px 14px}
+.movement-head .ding-actions #access{background:linear-gradient(120deg,#f9effb,#ead9f1);border-color:#cbb0d5;color:#4b1055}
+.movement-head .ding-actions #access:hover{background:#ead6f0}
+#dingStatus{padding:10px 13px;border:1px solid #e4d1eb;border-radius:12px;background:#fcf7fd;color:#66536e;line-height:1.55;overflow-wrap:anywhere;font-size:13px;margin:0}
+.panel{min-width:0}
+.operation-panel .section-title{margin-bottom:12px}
+#actions{gap:9px}
+#actions button{min-width:0;border:1px solid #d3bcdb;box-shadow:0 2px 7px #66087408}
+#actions button[aria-pressed=true]{box-shadow:0 4px 14px #66087420;border-color:#660874}
+#actions button small{overflow-wrap:anywhere}
+.section-title{gap:10px;flex-wrap:wrap}
+.section-title h2,.section-title button{white-space:nowrap}
+#movementForm .section-title{padding-bottom:10px;margin-bottom:12px;border-bottom:1px solid #ebdfee}
+#movementForm .section-title h2{font-size:20px}
+#movementForm label{line-height:1.4}
+#searchArea>label{margin-top:0}
+.searchline input{flex:1 1 auto;min-width:0}
+.searchline button{flex:0 0 80px;white-space:nowrap}
+#matches{overscroll-behavior:contain}
+.search-result,.receipt{overflow-wrap:anywhere}
+#itemSummary{overflow-wrap:anywhere}
+.two>label{min-width:0}
+.two{align-items:end}
+input,select,textarea{max-width:100%}
+#result,#unlockError,#scanHint{overflow-wrap:anywhere}
+#unlockForm input{font-size:16px}
+#unlockForm label{margin-top:12px}
+#unlockForm #unlockSubmit{min-height:48px;margin-top:6px}
+footer{flex-wrap:wrap;gap:8px}
+@media(max-width:600px){
+.shell{padding:12px max(12px,env(safe-area-inset-left)) calc(24px + env(safe-area-inset-bottom));gap:12px}
+.movement-head{grid-template-columns:minmax(0,1fr);gap:12px;padding:14px;border-radius:15px}
+.movement-head .brand .mark{flex-basis:42px;height:42px;font-size:18px}
+.movement-head .brand h1{font-size:clamp(19px,4.9vw,22px)}
+.movement-head .ding-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.movement-head .ding-actions button{padding:9px 8px;min-width:0;width:100%;font-size:14px}
+.movement-head .ding-actions #access:only-child,.movement-head .ding-actions #dingLogin[hidden]+#access{grid-column:1/-1}
+#dingStatus{padding:9px 12px;margin:0}
+#actions{grid-template-columns:repeat(2,minmax(0,1fr))}
+#actions button{min-height:69px;padding:11px}
+.panel{padding:14px}
+#movementForm .section-title h2{font-size:18px}
+#movementForm .section-title .quiet{padding:9px 10px;font-size:13px}
+}
+@media(max-width:360px){
+.movement-head{padding:12px}
+.movement-head .brand{gap:9px}
+.movement-head .brand .mark{flex-basis:38px;height:38px}
+.movement-head .brand h1{font-size:19px}
+.panel{padding:12px}
+.two{grid-template-columns:minmax(0,1fr)}
+.searchline button{flex-basis:68px}
+}
