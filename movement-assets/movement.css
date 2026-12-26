@@ -72,3 +72,31 @@ footer{flex-wrap:wrap;gap:8px}
 .two{grid-template-columns:minmax(0,1fr)}
 .searchline button{flex-basis:68px}
 }
+
+/* Physical storage browser: no default inventory list. One navigation level
+   is displayed at a time, preserving the existing search and scan entry. */
+.location-browse{margin-top:14px}
+.browse-head,.match-head,.selected-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;flex-wrap:wrap}
+.browse-head h3{margin:0;font-size:15px;color:#4b1055;font-weight:750;line-height:1.4;overflow-wrap:anywhere}
+.browse-path{margin:5px 0 10px;color:var(--muted,#66536e);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.browse-return{min-height:44px;padding:8px 10px;font-size:13px;white-space:nowrap;background:#f7effa;color:#660874;border:1px solid #dcc7e5;border-radius:9px}
+.browse-return:hover{background:#ead6f0}
+.browse-nodes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;min-width:0}
+.browse-nodes.browse-rack{grid-template-columns:repeat(2,minmax(0,1fr))}
+.browse-card{display:grid;align-content:center;gap:4px;min-width:0;min-height:80px;text-align:left;padding:11px 12px;background:linear-gradient(145deg,#fff,#f7edf9);border:1px solid #d8c1e2;border-radius:12px}
+.browse-card:hover{background:linear-gradient(145deg,#f8eef9,#ecdff2);border-color:#b382bf}
+.browse-card-title{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#660874;min-width:0}
+.browse-card-title strong{font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.browse-card-title>span{font-size:21px;line-height:1;flex:none;color:#84338e}
+.browse-card small{font-size:12px;font-weight:500;color:#66536e;line-height:1.35;overflow-wrap:anywhere}
+.browse-card-count{font-size:12px;color:#84338e;font-weight:650;line-height:1.35}
+.browse-empty{padding:14px 10px;margin:4px 0;text-align:center;font-size:13px;line-height:1.6;color:#66536e;border:1px dashed #dfcee7;border-radius:10px;background:#faf5fc}
+.match-head{margin:14px 0 6px}
+.match-head strong{font-size:14px;color:#4b1055;overflow-wrap:anywhere}
+#matches{max-height:340px}
+.search-result{gap:5px;background:linear-gradient(150deg,#fff,#fcf8fd);overflow-wrap:anywhere}
+.search-result .result-balance{font-size:12px;color:#66536e}
+.selected-item-head strong{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.selected-item-head .browse-return{flex:none}
+@media(min-width:680px){.browse-nodes.browse-rack{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:600px){.browse-nodes{grid-template-columns:repeat(2,minmax(0,1fr))}.browse-card{padding:10px;min-height:82px}.browse-card-title strong{font-size:14px}#matches{max-height:360px}}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://g.alicdn.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://lab102-inventory.twiggycat8.chatgpt.site; frame-src https://lab102-inventory.twiggycat8.chatgpt.site; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>102 实验室 · 物资登记</title><link rel="stylesheet" href="./movement-assets/movement.css?v=7033c5e874ce"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://g.alicdn.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://lab102-inventory.twiggycat8.chatgpt.site; frame-src https://lab102-inventory.twiggycat8.chatgpt.site; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><title>102 实验室 · 物资登记</title><link rel="stylesheet" href="./movement-assets/movement.css?v=f1cf934c3ea4"></head>
 <body><main class="shell">
 <header class="movement-head"><div class="brand"><b class="mark">102</b><div class="brand-copy"><h1>实验室物资登记</h1><p id="connection" aria-live="polite">正在连接云端…</p></div></div><div class="ding-actions"><button id="dingLogin" type="button" class="primary" hidden>钉钉免登</button><button id="access" type="button" class="quiet">密码解锁</button></div></header>
 <p id="dingStatus" role="status" aria-live="polite">正在检查组织免登…</p><section class="panel operation-panel">
@@ -8,8 +8,13 @@
 </section>
 <form id="movementForm" class="panel">
 <div class="section-title"><h2 id="formTitle">物资入库</h2><button id="newToggle" type="button" class="quiet">新增物资建档</button></div>
-<div id="searchArea"><label for="query">查找物资</label><div class="searchline"><input id="query" type="search" placeholder="编号、名称、规格或扫描链接" autocomplete="off"><button id="scan" type="button" class="primary">扫码</button></div>
-<div id="matches" aria-label="搜索结果"></div><div id="itemSummary" hidden></div></div>
+<div id="searchArea"><label for="query">查找物资</label><div class="searchline"><input id="query" type="search" placeholder="编号、名称、规格或库位" autocomplete="off"><button id="scan" type="button" class="primary">扫码</button></div>
+<section id="locationBrowse" class="location-browse" aria-label="货架导航">
+<div class="browse-head"><h3 id="browseTitle">按货架查找</h3><button id="browseBack" type="button" class="browse-return" hidden>返回上一级</button></div>
+<p id="browsePath" class="browse-path" aria-live="polite"></p><div id="browseNodes" class="browse-nodes"></div>
+</section>
+<div id="matchHead" class="match-head" hidden><strong id="matchTitle" aria-live="polite"></strong><button id="clearQuery" class="browse-return" type="button" hidden>清除搜索</button></div>
+<div id="matches" aria-label="匹配物资" hidden></div><div id="itemSummary" hidden></div></div>
 <div id="newBlock" hidden>
 <label>物资名称<input id="newName" maxlength="60" placeholder="例如：压力传感器"></label>
 <label>分类<select id="newCategory"><option value="">请选择</option><option>液压元件</option><option>仪器与传感器</option><option>工具</option><option>接头与紧固件</option><option>密封件</option><option>电气电子</option><option>防护与清洁</option><option>其他</option></select></label>
@@ -30,4 +35,4 @@
 </main>
 <dialog id="unlock" aria-labelledby="unlockTitle"><div class="section-title"><h2 id="unlockTitle">验证编辑密码</h2><button id="cancelUnlock" type="button">关闭</button></div><form id="unlockForm"><p class="tip">使用与现有台账相同的编辑密码。身份识别失败时也可通过此方式验证。</p><label>编辑密码<input id="password" type="password" minlength="6" maxlength="128" autocomplete="off" autocapitalize="none" required></label><p id="unlockError" role="alert"></p><button id="unlockSubmit" type="submit" class="primary full">验证并解锁</button></form></dialog>
 <dialog id="scanDialog" aria-labelledby="scanTitle"><div class="section-title"><h2 id="scanTitle">扫描物资二维码</h2><button id="closeScan" type="button">关闭</button></div><video id="camera" muted playsinline hidden></video><p id="scanHint" role="status">请将物资标签移入取景框。</p><div class="scan-controls"><button id="startCamera" type="button" class="primary">打开摄像头</button><label class="upload">拍照或选择二维码图片<input id="scanImage" type="file" accept="image/*" capture="environment"></label></div><p class="tip">若钉钉内置浏览器不允许相机，仍可识别图片、粘贴原二维码链接或输入编号。</p></dialog>
-<script src="./movement-assets/auth-crypto.js?v=f6bfd6ae9432"></script><script src="./movement-assets/jsqr.js?v=bc40c8a15196"></script><script src="./movement-assets/locations.js?v=4ecbf4720908"></script><script src="./movement-assets/form.js?v=1f2ba1a73599"></script><script src="./movement-assets/dingtalk.js?v=2ce0dd342c93"></script></body></html>
+<script src="./movement-assets/auth-crypto.js?v=f6bfd6ae9432"></script><script src="./movement-assets/jsqr.js?v=bc40c8a15196"></script><script src="./movement-assets/locations.js?v=01c2fbc16903"></script><script src="./movement-assets/form.js?v=b5bf0147cb5a"></script><script src="./movement-assets/dingtalk.js?v=2ce0dd342c93"></script></body></html>

@@ -87,6 +87,49 @@ async function lab102CloudFetch(path,options){
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const actions={in:'入库',out:'出库',borrow:'借取',return:'归还'};
 const locationIds=window.LAB102_LOCATIONS||[],locSet=new Set(locationIds),retired=p=>/^R02-L04-B0[123]$/.test(String(p||'').toUpperCase());
+const racks=Array.isArray(window.LAB102_RACKS)?window.LAB102_RACKS:[],rackById=new Map(racks.map(r=>[r.id,r])),layerById=new Map(racks.flatMap(r=>r.layers.map(l=>[l.id,l]))),boxParents=new Map(racks.flatMap(r=>r.layers.flatMap(l=>l.boxes.map(b=>[b,l.id]))));
+const canonicalPlace=p=>retired(p)?'R02-L04':p;
+let browse={rack:'',layer:'',place:''};
+function modelPlace(raw){
+ const v=String(raw||'').trim().toUpperCase(),canonical=canonicalPlace(v);
+ if(locSet.has(canonical))return canonical;
+ // Match the management ledger's existing legacy-location rules. Never guess
+ // a location when a descriptive string contains conflicting physical IDs.
+ const tokens=[...new Set((v.match(/(?:^|[^A-Z0-9-])((?:R01|R02|P01|P02)-L\d{2}(?:-B\d{2})?)(?=$|[^A-Z0-9-])/g)||[]).map(x=>x.match(/(?:R01|R02|P01|P02)-L\d{2}(?:-B\d{2})?$/)?.[0]).map(canonicalPlace).filter(x=>locSet.has(x)))];
+ if(tokens.length===1)return tokens[0];
+ const box=tokens.filter(x=>boxParents.has(x));
+ return box.length===1&&tokens.every(x=>x===box[0]||x===boxParents.get(box[0]))?box[0]:'';
+}
+const atPlace=(item,place)=>item.positions.filter(p=>modelPlace(p.place)===place);
+const activeItems=()=>state.items.filter(i=>!i.archivedAt);
+function itemsAt(places){const allowed=new Set(places);return activeItems().filter(i=>i.positions.some(p=>allowed.has(modelPlace(p.place))));}
+const layerName=l=>l.id==='R02-L04'?'洞洞板 / 置物平台':'第 '+Number(l.id.slice(-2))+' 层';
+const positionName=l=>l.id==='R02-L04'?'洞洞板 / 置物平台':'本层直接存放';
+const countText=n=>state.initialized?n+' 项物资':'等待同步';
+function navButton(kind,id,title,meta,count){
+ return '<button type="button" class="browse-card" data-browse-'+kind+'="'+esc(id)+'"><span class="browse-card-title"><strong>'+esc(title)+'</strong><span aria-hidden="true">›</span></span><small>'+esc(meta)+'</small><span class="browse-card-count">'+esc(countText(count))+'</span></button>';
+}
+function renderBrowse(){
+ const r=rackById.get(browse.rack),l=layerById.get(browse.layer);
+ $('#locationBrowse').hidden=false;$('#browseBack').hidden=!r;
+ $('#browseTitle').textContent=!r?'按货架查找':!l?r.name+' · '+r.id:!browse.place?layerName(l):browse.place===l.id?positionName(l):'箱位 '+browse.place.slice(-3);
+ $('#browsePath').textContent=!r?'选择货架后逐层查看物资。':r.id+' '+r.name+(l?' / '+l.id.slice(-3)+' '+layerName(l):'')+(browse.place&&browse.place!==l?.id?' / '+browse.place.slice(-3):'');
+ const target=$('#browseNodes');
+ let nodes='',kind='rack';
+ if(!r)nodes=racks.map(x=>navButton('rack',x.id,x.name,x.id+' · '+x.layers.length+'层 / '+x.layers.reduce((n,y)=>n+y.boxes.length,0)+'箱',itemsAt(x.layers.flatMap(y=>[y.id,...y.boxes])).length)).join('');
+ else if(!l){kind='layer';nodes=r.layers.map(x=>navButton('layer',x.id,layerName(x),x.id+(x.boxes.length?' · '+x.boxes.length+'箱':' · 直接存放'),itemsAt([x.id,...x.boxes]).length)).join('');}
+ else if(!browse.place){kind='position';nodes=navButton('place',l.id,positionName(l),l.id,itemsAt([l.id]).length)+l.boxes.map(x=>navButton('place',x,'箱位 '+x.slice(-3),x,itemsAt([x]).length)).join('');}
+ target.className='browse-nodes browse-'+kind;target.innerHTML=nodes;target.hidden=!nodes;
+}
+function itemResult(i,place=''){
+ const positions=place?atPlace(i,place):i.positions,ready=positions.reduce((n,p)=>n+Number(p.ready||0),0),hold=positions.reduce((n,p)=>n+Number(p.hold||0),0),away=positions.reduce((n,p)=>n+Number(p.away||0),0);
+ const location=place?'':([...new Set(positions.map(p=>modelPlace(p.place)||String(p.place)))].filter(Boolean).join(' / ')||'未登记库位');
+ const details=esc(i.spec||'无规格')+' · '+esc(i.mode)+(location?' · '+esc(location):'');
+ return '<button type="button" class="search-result" data-code="'+esc(i.code)+'"'+(place?' data-scope="'+esc(place)+'"':'')+'><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+details+'</span><span class="subline result-balance">'+(place?'本位 ':'')+'可用 '+ready+' '+esc(i.unit)+' · 待检 '+hold+' · 外借 '+away+'</span></button>';
+}
+function clearLookupSelection(){chosen='';$('#place').value='';$('#loan').value='';}
+function resetLookup(){if(saving||pending)return;clearLookupSelection();query.value='';renderSearch();updateFields();}
+
 let state={version:0,items:[],initialized:false,editAccess:{}},privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=false,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
 const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$('#scanDialog');
 let pinAttempt=0,pinBusy=false;
@@ -140,13 +183,34 @@ async function loadState(){
  renderSearch();updateFields();syncLock();
 }
 function renderSearch(){
- const q=query.value.trim().normalize('NFKC').toLowerCase(),code=parseCode(query.value);
- const list=state.items.filter(i=>!i.archivedAt&&(!q||i.code===code||[i.code,i.name,i.spec,i.category,...i.positions.map(p=>p.place)].join(' ').normalize('NFKC').toLowerCase().includes(q))).slice(0,q?30:8);
- $('#matches').innerHTML=list.length?list.map(i=>'<button type="button" class="search-result" data-code="'+esc(i.code)+'"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+esc(i.spec||'无规格')+' · '+esc(i.mode)+' · 可用 '+sum(i,'ready')+' '+esc(i.unit)+'</span></button>').join(''):'<p class="tip">未找到物资，可输入其他编号或名称。</p>';
- if(chosen&&query.value===chosen)$('#matches').hidden=true;else $('#matches').hidden=false;
+ const q=query.value.trim().normalize('NFKC').toLowerCase(),code=parseCode(query.value),matches=$('#matches'),head=$('#matchHead');
+ matches.replaceChildren();matches.hidden=true;head.hidden=true;$('#clearQuery').hidden=true;
+ if(chosen&&query.value===chosen){$('#locationBrowse').hidden=true;return;}
+ if(q){
+  $('#locationBrowse').hidden=true;head.hidden=false;matches.hidden=false;$('#clearQuery').hidden=false;
+  const list=activeItems().filter(i=>i.code===code||[i.code,i.name,i.spec,i.category,...i.positions.flatMap(p=>[p.place,modelPlace(p.place)])].join(' ').normalize('NFKC').toLowerCase().includes(q));
+  $('#matchTitle').textContent=state.initialized?'搜索结果 · '+list.length+' 项'+(list.length>30?'（前30项，请细化搜索）':''):'正在等待云端同步';
+  matches.innerHTML=list.length?list.slice(0,30).map(i=>itemResult(i)).join(''):'<p class="browse-empty">'+(state.initialized?'未找到匹配物资，请核对编号、名称或库位。':'云端数据尚未同步，请稍后重试。')+'</p>';return;
+ }
+ renderBrowse();
+ if(!browse.place)return;
+ const list=itemsAt([browse.place]);head.hidden=false;matches.hidden=false;
+ $('#matchTitle').textContent=state.initialized?'本库位物资 · '+list.length+' 项':'正在等待云端同步';
+ matches.innerHTML=list.length?list.map(i=>itemResult(i,browse.place)).join(''):'<p class="browse-empty">'+(state.initialized?'此库位暂无物资。':'云端数据尚未同步，请稍后重试。')+'</p>';
 }
-function selectItem(code){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return;}
- chosen=code;newMode=false;query.value=code;$('#matches').hidden=true;updateFields();}
+function selectItem(code,scope=''){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return;}
+ const place=locSet.has(scope)?scope:'';
+ clearLookupSelection();chosen=code;newMode=false;query.value=code;
+ let preferred='';
+ if(place){
+  if(action==='in'||action==='return')preferred=place;
+  else {const sources=atPlace(i,place).filter(p=>p.ready>0);if(sources.length===1)preferred=sources[0].place;}
+ }
+ renderSearch();updateFields(preferred);
+ // A historical alias or a zero-ready location must never silently debit
+ // a different physical source. Keep the source dropdown available.
+ if(place&&!preferred&&(action==='out'||action==='borrow')){$('#place').value='';$('#quantity').max='1';}
+}
 function renderReceipts(){
  if(!isEditor())return;
  const r=privateData.receipts;
@@ -157,12 +221,12 @@ function loanChoices(code){
  const legacy=privateData.legacy.filter(l=>l.code===code).map(l=>({id:'legacy:'+l.source,source:l.source,outstanding:l.outstanding,label:'期初待核 · '+l.source+' · 未还 '+l.outstanding}));
  return [...loans,...legacy];
 }
-function updateFields(){
- const i=get(chosen),isNew=action==='in'&&newMode,oldPlace=$('#place').value,oldLoan=$('#loan').value;
+function updateFields(preferredPlace=''){
+ const i=get(chosen),isNew=action==='in'&&newMode,oldPlace=preferredPlace||$('#place').value,oldLoan=$('#loan').value;
  $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
  $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew;
  $('#itemSummary').hidden=!i||isNew;
- if(i&&!isNew)$('#itemSummary').innerHTML='<strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>';
+ if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>';
  const isReturn=action==='return',isBorrow=action==='borrow';
  $('#loanBlock').hidden=!isReturn;$('#conditionBlock').hidden=!isReturn;$('#dueBlock').hidden=!isBorrow;
  $('#due').required=isBorrow;$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
@@ -247,8 +311,30 @@ form.onsubmit=e=>{
 $('#retry').onclick=()=>sendPending();
 $('#actions').onclick=e=>{const b=e.target.closest('[data-action]');if(b)changeAction(b.dataset.action);};
 $('#newToggle').onclick=()=>{if(saving||pending)return;newMode=!newMode;updateFields();};
-$('#matches').onclick=e=>{const b=e.target.closest('[data-code]');if(b&&!pending&&!saving)selectItem(b.dataset.code);};
-query.oninput=()=>{if(pending||saving)return;chosen='';const code=parseCode(query.value);if(code&&get(code))selectItem(code);else{renderSearch();updateFields();}};
+$('#matches').onclick=e=>{const b=e.target.closest('[data-code]');if(b&&!pending&&!saving)selectItem(b.dataset.code,b.dataset.scope||'');};
+$('#clearQuery').onclick=resetLookup;
+$('#itemSummary').onclick=e=>{if(e.target.closest('[data-change-item]'))resetLookup();};
+$('#browseNodes').onclick=e=>{
+ if(saving||pending)return;
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.browseRack&&rackById.has(b.dataset.browseRack)){browse={rack:b.dataset.browseRack,layer:'',place:''};}
+ else if(b.dataset.browseLayer){const r=rackById.get(browse.rack),l=r?.layers.find(x=>x.id===b.dataset.browseLayer);if(!l)return;browse={rack:r.id,layer:l.id,place:l.boxes.length?'':l.id};}
+ else if(b.dataset.browsePlace){const l=layerById.get(browse.layer),place=b.dataset.browsePlace;if(!l||!(place===l.id||l.boxes.includes(place)))return;browse.place=place;}
+ else return;query.value='';renderSearch();
+};
+$('#browseBack').onclick=()=>{
+ if(saving||pending)return;
+ const l=layerById.get(browse.layer);
+ if(browse.place&&l?.boxes.length)browse.place='';
+ else if(browse.layer){browse.layer='';browse.place='';}
+ else browse={rack:'',layer:'',place:''};
+ renderSearch();
+};
+query.oninput=()=>{
+ if(pending||saving)return;
+ if(chosen)clearLookupSelection();
+ const code=parseCode(query.value);if(code&&get(code))selectItem(code);else{renderSearch();updateFields();}
+};
 query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const code=parseCode(query.value);if(code&&get(code))selectItem(code);}};
 for(const s of ['#place','#loan','#newMode'])$(s).onchange=()=>updateFields();
 $('#refreshPrivate').onclick=async()=>{try{await loadState();await loadPrivate();}catch(e){note(e.message,true);}};
@@ -281,4 +367,4 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera(
 window.addEventListener('pagehide',()=>stopCamera());
 setInterval(async()=>{if(document.hidden||!session)return;try{const cfg=await api('/api/edit-access');if(session&&session.generation!==cfg.generation){state.editAccess=cfg;clearSession();note('编辑权限已更新，请重新解锁',true);}}catch{}},30000);
 $('#due').min=new Date(Date.now()+8*3600000).toISOString().slice(0,10);$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);
-syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(e=>{$('#connection').textContent='云端连接失败';note(e?.network?e.message:'无法连接云端，刷新后重试。',true);});
+renderSearch();syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(e=>{$('#connection').textContent='云端连接失败';note(e?.network?e.message:'无法连接云端，刷新后重试。',true);});
