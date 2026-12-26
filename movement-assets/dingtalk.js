@@ -132,6 +132,6 @@ api('/api/dingtalk/config').then(c=>{
  if(dingContext&&!dingManualPassword)verifyDingtalk(); // chooses UI only; never grants access.
 }).catch(e=>{showDingStatus(e?.network?'暂时无法读取组织登录配置；当前网络下验证需要挂 VPN 后重试。':'暂时无法读取组织登录配置；请点击钉钉免登重试。');refreshDingButton();});
 setInterval(async()=>{
- if(document.hidden||session?.issuer!=='dingtalk')return;
- try{const c=await api('/api/dingtalk/config');if(!c.configured||c.generation!==session?.dtGeneration){dingCfg=c;clearSession();showDingStatus('钉钉授权已更新，请重新验证。');}}catch{}
+ if(document.hidden||session?.issuer!=='dingtalk')return;const current=session;
+ try{const c=await api('/api/dingtalk/config');if(session===current&&(!c.configured||c.generation!==current.dtGeneration)){dingCfg=c;clearSession();showDingStatus('钉钉授权已更新，请重新验证。');}}catch{}
 },30000);
