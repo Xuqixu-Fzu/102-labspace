@@ -238,3 +238,13 @@ footer{flex-wrap:wrap;gap:8px}
 .return-place-toggle{width:100%;margin:8px 0}
 @media(max-width:600px){.txn-list-row{gap:8px;padding:11px}.txn-row-action{min-width:62px;padding:9px 8px}.txn-row-title strong{font-size:14px}.txn-row-meta{gap:4px 7px}.txn-badge{font-size:11px}}
 @media(max-width:360px){#inventoryQuery .searchline button,#returnListPanel .searchline button{min-width:48px;font-size:13px;padding:8px}.txn-metadata{grid-template-columns:minmax(0,1fr)}}
+
+/* Keep the native date picker within the same field edges as other controls.
+   The date gets a dedicated row on phones; desktop controls stay aligned. */
+#movementQuantityFields.borrow-fields{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+#movementQuantityFields.borrow-fields>label{min-width:0;max-width:100%}
+#movementQuantityFields.borrow-fields #quantity,#movementQuantityFields.borrow-fields #due{display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:46px;min-height:46px;line-height:24px;font-size:16px;margin-top:5px;padding:10px 12px}
+#due{text-align:start}
+#due::-webkit-date-and-time-value{min-height:24px;text-align:left;margin:0}
+#due::-webkit-datetime-edit{padding:0}
+@media(max-width:600px){#movementQuantityFields.borrow-fields{grid-template-columns:minmax(0,1fr);gap:0}#movementQuantityFields.borrow-fields #dueBlock{margin-top:12px}}
