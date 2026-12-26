@@ -258,14 +258,15 @@ function updateFields(preferredPlace=''){
   opts=i.positions.filter(p=>p.ready>0).map(p=>[p.place,p.place+' · 可用 '+p.ready+' '+i.unit]);
   setOptions($('#place'),opts,oldPlace,'请选择有库存的库位');
  }else setOptions($('#place'),[],oldPlace,'先选择物资');
- let max=100000000;
- if(isNew&&$('#newMode').value==='逐件借还')max=1;
+ let max=null;
+ const single=action==='in'&&(isNew?$('#newMode').value==='逐件借还':i?.mode==='逐件借还');
+ if(single)max=1;
  else if(i){
   if(isReturn&&loan)max=loan.outstanding;
   else if(action==='out'||action==='borrow')max=i.positions.find(p=>p.place===$('#place').value)?.ready||1;
-  else if(action==='in'&&i.mode==='逐件借还')max=Math.max(1,1-sum(i,'ready')-sum(i,'hold')-sum(i,'away'));
  }
- $('#quantity').max=String(Math.max(1,max));
+ if(max===null)$('#quantity').removeAttribute('max');else $('#quantity').max=String(Math.max(1,max));
+ $('#quantityHint').textContent=single?'逐件借还是一件一码；同编号多件请使用按量借还。':action==='in'?'按量入库不设固定数量上限，请填写正整数。':isReturn?'不得超过该借单未还数量。':'不得超过所选库位可用数量。';
  $('#note').required=(isReturn&&!!loan?.id.startsWith('legacy:'))||(action==='out'&&i?.mode!=='消耗领用');
  $('#note').placeholder=$('#note').required?'请填写原因或核对说明':'选填';
 }
@@ -363,8 +364,8 @@ $('#unlockForm').onsubmit=async e=>{
 function payload(){
  const isNew=action==='in'&&newMode,i=get(chosen);
  if(!isNew&&!i)throw Error('请先扫描或选择物资');
- const p={action,code:isNew?'':chosen,place:$('#place').value,quantity:Number($('#quantity').value),person:$('#person').value.trim(),note:$('#note').value.trim(),version:state.version,request:crypto.randomUUID().replaceAll('-','')};
- if(!p.place||!p.person||!Number.isSafeInteger(p.quantity)||p.quantity<1)throw Error('请核对库位、数量和登记人');
+ const p={action,code:isNew?'':chosen,place:$('#place').value,quantity:/^\d+$/.test($('#quantity').value)?Number($('#quantity').value):NaN,person:$('#person').value.trim(),note:$('#note').value.trim(),version:state.version,request:crypto.randomUUID().replaceAll('-','')};
+ if(!Number.isSafeInteger(p.quantity)||p.quantity<1)throw Error('数量须为正整数且在安全精度范围内');if(!p.place||!p.person)throw Error('请核对库位和登记人');
  if(isNew){p.newItem={name:$('#newName').value.trim(),category:$('#newCategory').value,spec:$('#newSpec').value.trim(),unit:$('#newUnit').value.trim(),mode:$('#newMode').value};if(!p.newItem.name||!p.newItem.category||!p.newItem.unit)throw Error('请填写新物资名称、分类和计量单位');}
  if(action==='borrow'){if(i.mode==='消耗领用')throw Error('消耗品请选择出库');p.due=$('#due').value;if(!p.due)throw Error('请选择预计归还日期');}
  if(action==='return'){

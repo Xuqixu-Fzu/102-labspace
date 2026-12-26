@@ -189,7 +189,7 @@ function detail(id){
     ${S.orders.filter(o=>o.code===code&&o.leftQty&&!old).map(o=>`<div class="line part"><div>${esc(user(o.user))} · ${esc(o.purpose)}<small>#${o.id}　${o.due?'到期 '+o.due:'领用'}　剩余 ${o.leftQty}</small></div>${btn('return',o.due?'归还':'退料',o.id)}</div>`).join('')}`);
 }
 const actions={add:'补货',issue:'领用',borrow:'借出',move:'移位',inspect:'送检',release:'验收合格',scrap:'报废',count:'盘点',return:'归还'};
-const quantity=(v=1,min=1,max=1e8,label='数量')=>field(label,'qty',v,`required min="${min}" max="${max}" step="1"`,'number');
+const quantity=(v=1,min=1,max=null,label='数量')=>field(label,'qty',v,'required min="'+min+'" '+(max===null?'':'max="'+max+'"')+' step="1" inputmode="numeric"','number');
 const note=(label='原因或备注',required=true)=>field(label,'note','',(required?'required ':'')+'maxlength="120"');
 const layers=()=>S.layers.map(l=>[l.id,where(l.id)]);
 function edit(a,id){
@@ -221,7 +221,7 @@ function edit(a,id){
       field('物资名称','name',i.name,'required maxlength="60"')+
       field('分类','category',i.category,'required list="cat" maxlength="32" placeholder="选择或输入分类"')+`<datalist id="cat">${options(cats)}</datalist>`+
       field('规格 / 型号（含单位）','spec',i.spec,'maxlength="100"')+field('归属','owner',i.owner,'maxlength="40"')+field('搜索别名','alias',i.alias,'maxlength="80"')+
-      (newItem?select('管理方式','mode',modes)+field('基本单位','unit','件','required maxlength="8"')+select('存放位置','place',placeOpts(),position)+quantity(1,0,1,'初始在库数量')+note('建档备注',false):''),a,{code:i.code});
+      (newItem?select('管理方式','mode',modes,modes[1])+field('基本单位','unit','件','required maxlength="8"')+select('存放位置','place',placeOpts(),position)+quantity(1,0,null,'初始在库数量')+'<p class="wide">按量入库不设固定数量上限；逐件借还是一件一码，同编号多件请选择按量借还。</p>'+note('建档备注',false):''),a,{code:i.code});
     return;
   }
   if(a==='batch'){
@@ -242,11 +242,11 @@ function edit(a,id){
     inputs=quantity(1,1,b.ready)+field('使用人姓名','borrower','','required maxlength="32" list="people" placeholder="填写或选择姓名"')+'<datalist id="people">'+options(S.users.filter(u=>!u.admin).map(u=>u.name))+'</datalist>'+
       field('用途 / 使用台架','purpose','','required maxlength="100"')+(a==='borrow'?field('预计归还日期','due','',`required min="${S.today}"`,'date'):'');
   }else if(a==='count'){
-    inputs=quantity(b.ready,0,i.mode===modes[0]?1:1e8,'实盘可用量（不含待检、外借）')+note('盘点说明（必填）');
+    inputs=quantity(b.ready,0,i.mode===modes[0]?1:null,'实盘可用量（不含待检、外借）')+note('盘点说明（必填）');
   }else if(a==='move'){
     inputs=quantity(1,1,b.ready)+select('目标库位','target',placeOpts().filter(([x])=>x!==p))+note('移位备注',false);
   }else{
-    inputs=quantity(1,1,a==='add'?1e8:a==='inspect'?b.ready:b.hold)+note(a==='add'?'入库说明':'处理原因（必填）',a!=='add');
+    inputs=quantity(1,1,a==='add'?null:a==='inspect'?b.ready:b.hold)+note(a==='add'?'入库说明':'处理原因（必填）',a!=='add');
   }
   show(o&&!o.due?'退料':actions[a],desc+inputs,a,base);
 }
@@ -255,7 +255,7 @@ function preview(){
   const seen=new Set(S.items.map(i=>i.code));
   const result=rows.map((r,i)=>{
     const [raw,name,category,spec,unit,mode,placeId,qty]=r,code=raw.toUpperCase();
-    if(r.length!==8||!name||!category||!unit||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||seen.has(code)||!modes.includes(mode)||!place(placeId)||bound(placeId)!==placeId||!/^\d+$/.test(qty)||Number(qty)>1e8||(mode===modes[0]&&Number(qty)!==1))throw Error('第 '+(i+1)+' 行有空值、重复编号或无效的列值');
+    if(r.length!==8||!name||!category||!unit||!/^[A-Z0-9][A-Z0-9._-]{0,31}$/.test(code)||seen.has(code)||!modes.includes(mode)||!place(placeId)||bound(placeId)!==placeId||!/^\d+$/.test(qty)||!Number.isSafeInteger(Number(qty))||(mode===modes[0]&&Number(qty)!==1))throw Error('第 '+(i+1)+' 行有空值、重复编号或无效的列值');
     seen.add(code);
     return {code,name,category,spec,unit,mode,place:placeId,qty,expectedLayer:layer(placeId).id};
   });
@@ -328,7 +328,7 @@ document.addEventListener('change',async e=>{
   if(el.id==='restore'&&el.files.length){try{stockStore.restore(await el.files[0].text());await load();notify('恢复完成');}catch(e){notify(e.message);}return;}
   if(el.name==='target'&&$('#change [name=slot]'))$('#change [name=slot]').innerHTML=options(slotsFor(el.value));
   if(el.name==='mode'&&pending?.action==='create'){
-    const input=$('#change [name=qty]');input.max=el.value===modes[0]?1:1e8;
+    const input=$('#change [name=qty]');if(el.value===modes[0])input.max=1;else input.removeAttribute('max');
     if(el.value===modes[0])input.value=1;
   }
   if(!el.closest('.filters')||el.tagName!=='SELECT')return;

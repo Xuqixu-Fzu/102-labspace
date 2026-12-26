@@ -4,6 +4,9 @@
   const {layers,slots}=map,retired=map.retiredSlots||{};
   const initial=()=>({schema:1,version:0,boxes:[],items:[],balances:[],orders:[],events:[],users:[],requests:[]});
   const check=(ok,msg)=>{if(!ok)throw Error(msg);};
+  const exactQty=v=>typeof v==='number'?v:typeof v==='string'&&/^\d+$/.test(v.trim())?Number(v):NaN;
+  const safeAdd=(a,b)=>{check(Number.isSafeInteger(a)&&a>=0&&Number.isSafeInteger(b)&&b>=0&&a<=Number.MAX_SAFE_INTEGER-b,'累计库存超出安全整数范围，请核对数量');return a+b;};
+
   const date=()=>new Date(Date.now()+28800000).toISOString().slice(0,10);
   const lookup=(list,id)=>list.find(x=>x.id===id);
   const code=v=>{v=String(v||'').trim().toUpperCase();check(/^[A-Z0-9][A-Z0-9_.-]{0,31}$/.test(v),'编号限英文、数字、点、短横线和下划线');return v;};
@@ -47,6 +50,10 @@
       check(s.items.some(i=>i.code===b.code)&&lookup(ps,b.place),'未知物资或库位');
       for(const n of ('leftQty' in b?[b.leftQty,b.qty]:[b.ready,b.hold]))check(Number.isSafeInteger(n)&&n>=0,'数量无效');
     }
+    // The local draft keeps exact physical stock totals, just like the online ledger.
+    let total=0;
+    for(const b of s.balances)total=safeAdd(safeAdd(total,b.ready),b.hold);
+    for(const o of s.orders.filter(o=>o.due))total=safeAdd(total,o.leftQty);
     for(const o of s.orders)check(Number.isSafeInteger(o.id)&&o.id>0&&/^(|\d{4}-\d\d-\d\d)$/.test(o.due)&&o.leftQty<=o.qty&&s.users.some(u=>u.id===o.user),'单据信息无效');
     for(const e of s.events)check((!e.code||code(e.code)===e.code)&&(!e.ref||Number.isSafeInteger(e.ref))&&Number.isSafeInteger(e.qty),'流水错误');
     for(const i of s.items.filter(i=>i.mode==='逐件借还')){
@@ -96,16 +103,16 @@
       check(!i&&c,'物资编号已使用（含归档），不可重复建档');check(!retired[p],'洞洞板及置物平台请使用 R02-L04');check(['逐件借还','按量借还','消耗领用'].includes(b.mode),'请选择管理方式');s.items.unshift({...f,code:c,unit:text(b.unit,8),mode:b.mode});
     }
     check(lookup(ps,p),'请选择库位');if(b.expectedLayer)check(lookup(ps,p).layer===b.expectedLayer,'库位已变化，请刷新核对');
-    const n=Number(b.qty);
-    check(Number.isSafeInteger(n)&&n<1e8&&n>=(['create','count'].includes(a)?0:1),'数量不正确');
+    const n=exactQty(b.qty);
+    check(Number.isSafeInteger(n)&&n>=(['create','count'].includes(a)?0:1),'数量须为有效整数且在安全精度范围内');
     const row=id=>s.balances.find(r=>r.code===c&&r.place===id);
     const change=(id,d,h=0)=>{
       check(lookup(ps,id),'目标不存在');
       if(!row(id))s.balances.push({code:c,place:id,ready:0,hold:0,rev:0});
-      const r=row(id);r.ready+=d;r.hold+=h;r.rev++;
-      check(r.ready>=0&&r.hold>=0,'库存不足，请刷新核对');
+      const r=row(id);r.ready=d>=0?safeAdd(r.ready,d):r.ready+d;r.hold=h>=0?safeAdd(r.hold,h):r.hold+h;r.rev++;
+      check(Number.isSafeInteger(r.ready)&&Number.isSafeInteger(r.hold)&&r.ready>=0&&r.hold>=0,'库存不足或超出安全整数范围，请刷新核对');
     };
-    if(a==='create'){check(b.mode!=='逐件借还'||n===1,'逐件物资初始数量为 1');change(p,n);return record('建档入库',n,'',p);}
+    if(a==='create'){check(b.mode!=='逐件借还'||n===1,'逐件借还是一件一码；同编号多件请使用按量借还');change(p,n);return record('建档入库',n,'',p);}
     check(i&&row(p),'记录已变化，请刷新');
     if(a==='borrow'||a==='issue'){
       const name=text(b.borrower,32),purpose=text(b.purpose),due=a==='borrow'?b.due:'';
@@ -119,7 +126,7 @@
     }
     if(b.targetLayer&&b.target)check(lookup(ps,b.target)?.layer===b.targetLayer,'目标库位已变化，请刷新核对');
     if(a==='return'){
-      const o=lookup(s.orders,Number(b.ref)),bad=Number(b.bad||0);
+      const o=lookup(s.orders,Number(b.ref)),bad=exactQty(b.bad||0);
       check(o&&o.code===c&&o.place===p&&o.leftQty>=n&&Number.isSafeInteger(bad)&&bad>=0&&bad<=n&&(!(!o.due&&bad)),'归还数量不正确');
       if(b.target!==p||bad)text(b.note,120);o.leftQty-=n;change(b.target,n-bad,bad);
       record(o.due?'归还':'退料',n,p,b.target,o.id,(bad?'待检 '+bad+' ':'')+(b.note||''));
