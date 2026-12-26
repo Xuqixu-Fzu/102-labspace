@@ -6,7 +6,7 @@ const lab102CloudOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
 const lab102Wire='lab102-register-v1';
 const lab102Random=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('');
 let lab102Transport=null,lab102Selecting=null,lab102Bridge=null,lab102BridgeOpening=null,lab102Posted=false;
-const lab102NetworkError=()=>Object.assign(Error('云端连接失败，请确认手机网络可访问台账后重新进入应用。'),{status:503});
+const lab102NetworkError=()=>Object.assign(Error('云端连接失败；当前网络下验证需要挂 VPN 后重试。'),{status:503,network:true});
 async function lab102Direct(path,options,timeout=12000){
  const controller=typeof AbortController==='function'&&options.method==='GET'?new AbortController():null;
  let timer=0;
@@ -92,7 +92,7 @@ const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$
 function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
 function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
 async function api(path,body,extra={}){
- const r=await lab102CloudFetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const r=await lab102CloudFetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})}).catch(e=>{if(e?.network||(!(e instanceof TypeError)&&e?.name!=='AbortError'))throw e;throw Object.assign(Error('云端连接失败；当前网络下验证需要挂 VPN 后重试。'),{status:503,network:true});});
  let data;try{data=await r.json();}catch{throw Object.assign(Error('云端响应中断，请重新核对'),{status:r.status||503});}
  if(!r.ok)throw Object.assign(Error(data.error||'操作失败'),{status:r.status});
  return data;
@@ -278,4 +278,4 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera(
 window.addEventListener('pagehide',()=>stopCamera());
 setInterval(async()=>{if(document.hidden||!session)return;try{const cfg=await api('/api/edit-access');if(session&&session.generation!==cfg.generation){state.editAccess=cfg;clearSession();note('编辑权限已更新，请重新解锁',true);}}catch{}},30000);
 $('#due').min=new Date(Date.now()+8*3600000).toISOString().slice(0,10);$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);
-syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(()=>{$('#connection').textContent='云端连接失败';note('无法连接云端，刷新后重试。',true);});
+syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(e=>{$('#connection').textContent='云端连接失败';note(e?.network?e.message:'无法连接云端，刷新后重试。',true);});

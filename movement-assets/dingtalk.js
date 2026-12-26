@@ -125,7 +125,7 @@ api('/api/dingtalk/config').then(c=>{
  if(!c.configured){showDingStatus('管理员尚未启用钉钉免登；库存可浏览，修改仍需原编辑密码。');return;}
  showDingStatus('实验室成员可从钉钉工作台直接免密登记。');
  if(dingContext)verifyDingtalk(); // chooses UI only; never grants access.
-}).catch(()=>{showDingStatus('暂时无法读取组织登录配置；请检查网络后点击钉钉免登重试。');refreshDingButton();});
+}).catch(e=>{showDingStatus(e?.network?'暂时无法读取组织登录配置；当前网络下验证需要挂 VPN 后重试。':'暂时无法读取组织登录配置；请点击钉钉免登重试。');refreshDingButton();});
 setInterval(async()=>{
  if(document.hidden||session?.issuer!=='dingtalk')return;
  try{const c=await api('/api/dingtalk/config');if(!c.configured||c.generation!==session?.dtGeneration){dingCfg=c;clearSession();showDingStatus('钉钉授权已更新，请重新验证。');}}catch{}
