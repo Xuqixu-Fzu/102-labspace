@@ -138,3 +138,17 @@ footer{flex-wrap:wrap;gap:8px}
 #toolHistoryBtn{width:100%;margin-top:8px}
 #toolConfirmText{font-size:13px}
 @media(max-width:360px){#toolInspectConfig .two{grid-template-columns:minmax(0,1fr)}#toolInspectConfig .two button{width:100%}}
+
+/* Same backend countdown across stock rows, tool details and registration. */
+.inspection-deadline{display:inline-grid;justify-items:start;gap:3px;max-width:100%;min-width:0;padding:6px 9px;border:1px solid #e6d5ed;border-radius:9px;background:#f7edf9;color:#660874;line-height:1.3;font-variant-numeric:tabular-nums;text-align:left;vertical-align:middle}
+.inspection-deadline b{font-size:13px;line-height:1.35;white-space:nowrap;font-weight:750}
+.inspection-deadline small{font-size:11px;line-height:1.35;color:inherit;display:block;margin:0;font-weight:500;overflow-wrap:anywhere}
+.inspection-deadline[data-tone="normal"]{background:#e9f3ed;border-color:#c9e3d4;color:#205c42}
+.inspection-deadline[data-tone="due"]{background:#fff5e2;border-color:#f0d9a9;color:#80510b}
+.inspection-deadline[data-tone="overdue"]{background:#fff0ed;border-color:#edcbc3;color:#9c3327}
+.inspection-deadline[data-tone="muted"]{background:#f4f1f6;border-color:#e3dae7;color:#66536e}
+.inspection-due-date{white-space:nowrap}
+.inspection-summary-countdown{margin:0 0 10px}
+.inspection-na{color:#837689}
+
+.search-result .inspection-deadline{justify-self:start}
