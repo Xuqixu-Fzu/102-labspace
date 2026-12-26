@@ -142,7 +142,9 @@ async function api(path,body,extra={}){
  return data;
 }
 function note(msg,error=false){const n=$('#result');n.hidden=false;n.textContent=msg;n.classList.toggle('error',error);}
-const get=code=>state.items.find(x=>x.code===code&&!x.archivedAt);
+const canonicalCode=code=>Object.hasOwn(state.codeAliases||{},code)?state.codeAliases[code]:code;
+const oldCodes=code=>Object.keys(state.codeAliases||{}).filter(old=>state.codeAliases[old]===code);
+const get=code=>state.items.find(x=>x.code===canonicalCode(code)&&!x.archivedAt);
 const sum=(i,key)=>i.positions.reduce((s,p)=>s+Number(p[key]||0),0);
 function parseCode(raw){
  const str=String(raw||'').trim();if(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(str))return str.toUpperCase();
@@ -178,7 +180,7 @@ async function loadPrivate(){
 }
 async function loadState(){
  const next=await api('/api/state');
- state=next;syncNewCategories();
+ state=next;if(chosen&&canonicalCode(chosen)!==chosen){chosen=canonicalCode(chosen);query.value=chosen;}syncNewCategories();
  if(session&&!isEditor())clearSession();
  $('#connection').textContent=state.initialized?'云端已同步':'台账正在初始化';$('#version').textContent='云端版本 '+state.version;
  if(chosen&&(!get(chosen)||(action==='inspect'&&!ToolInspection.eligible(get(chosen))))){chosen='';query.value='';}
@@ -190,7 +192,7 @@ function renderSearch(){
  if(chosen&&query.value===chosen){$('#locationBrowse').hidden=true;return;}
  if(q){
   $('#locationBrowse').hidden=true;head.hidden=false;matches.hidden=false;$('#clearQuery').hidden=false;
-  const list=activeItems().filter(i=>i.code===code||[i.code,i.name,i.spec,i.category,...i.positions.flatMap(p=>[p.place,modelPlace(p.place)])].join(' ').normalize('NFKC').toLowerCase().includes(q));
+  const list=activeItems().filter(i=>i.code===canonicalCode(code)||[i.code,...oldCodes(i.code),i.name,i.spec,i.category,...i.positions.flatMap(p=>[p.place,modelPlace(p.place)])].join(' ').normalize('NFKC').toLowerCase().includes(q));
   $('#matchTitle').textContent=state.initialized?'搜索结果 · '+list.length+' 项'+(list.length>30?'（前30项，请细化搜索）':''):'正在等待云端同步';
   matches.innerHTML=list.length?list.slice(0,30).map(i=>itemResult(i)).join(''):'<p class="browse-empty">'+(state.initialized?'未找到匹配物资，请核对编号、名称或库位。':'云端数据尚未同步，请稍后重试。')+'</p>';return;
  }
@@ -202,7 +204,7 @@ function renderSearch(){
 }
 function selectItem(code,scope=''){const i=get(code);if(!i){note('未找到此物资编号：'+code,true);return false;}if(action==='inspect'&&!ToolInspection.eligible(i)){note('此物资不属于工具类，不能进行周期检查。',true);return false;}
  const place=locSet.has(scope)?scope:'';
- clearLookupSelection();chosen=code;newMode=false;query.value=code;
+ clearLookupSelection();chosen=i.code;newMode=false;query.value=i.code;
  let preferred='';
  if(place){
   if(action==='in'||action==='return')preferred=place;
@@ -241,6 +243,86 @@ function refreshNewIdentity(){
 }
 $('#newIdentityMatches').onclick=e=>{const b=e.target.closest('[data-existing-code]');if(b&&!saving&&!pending&&!inspectionPending){const selected=$('#place').value;selectItem(b.dataset.existingCode,selected);note('已选择原编号，入库将增加数量，不另建二维码。');}};
 for(const id of ['newName','newSpec','newUnit','newCategory','newCustomCategory','newMode']){$('#'+id).addEventListener('input',refreshNewIdentity);$('#'+id).addEventListener('change',refreshNewIdentity);}
+
+// Exact physical destination selector. The display never changes the stored
+// source; a retired alias with multiple rows requires a deliberate choice.
+const frontById=new Map((window.LAB102_FRONTS||[]).map(r=>[r.id,r]));
+let picker={rack:'',zoom:'',lastValue:'',ambiguous:''};
+const pickerBusy=()=>saving||!!pending||!!inspectionPending;
+const pickerOptions=()=>[...$('#place').options].filter(o=>!!o.value&&!o.disabled);
+function optionsForPhysical(id){
+ const matches=pickerOptions().filter(o=>modelPlace(o.value)===id);
+ if(action==='in'||action==='return'){const exact=matches.find(o=>o.value===id);if(exact)return [exact];}
+ return matches;
+}
+const pickerLayerName=(rack,l)=>rack.id==='P01'?l.name:l.id==='R02-L04'?'洞洞板 / 置物平台':'第 '+Number(l.id.slice(-2))+' 层';
+function selectPhysical(id){
+ if(pickerBusy()||!locSet.has(id))return;
+ const options=optionsForPhysical(id);
+ if(options.length===1){chooseExactPlace(options[0].value);return;}
+ if(options.length>1){picker.ambiguous=id;renderPlacePicker();}
+}
+function chooseExactPlace(place){
+ if(pickerBusy()||!pickerOptions().some(o=>o.value===place))return;
+ picker.ambiguous='';$('#place').value=place;updateFields(place);
+}
+function rackSvg(r){
+ const W=r.w,H=r.h,layer=r.layers.find(l=>l.id===picker.zoom),selected=modelPlace($('#place').value);
+ const layers=layer?[layer]:r.layers,boxes=r.boxes.filter(b=>!layer||b.layer===layer.id);
+ const y=layer?H-layer.hi-30:-28,hh=layer?layer.hi-layer.lo+60:H+56;
+ const V=[-80,y,W+160,hh].join(' ');
+ const text=(x,y,size,caption,fill='#332239',more='')=>'<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="'+fill+'" text-anchor="middle" dominant-baseline="middle" pointer-events="none" '+more+'>'+esc(caption)+'</text>';
+ const group=(id,caption,inner,kind)=>{const selectable=optionsForPhysical(id).length>0,sel=id===selected;return '<g data-pick-place="'+esc(id)+'" class="front-hit '+kind+(sel?' selected':'')+(!selectable?' unavailable':'')+'" role="button" aria-label="'+esc(id+' '+caption+(selectable?'':'（不可选）'))+'" aria-pressed="'+sel+'" aria-disabled="'+!selectable+'" tabindex="'+(selectable?'0':'-1')+'"><title>'+esc(id+' · '+caption)+'</title>'+inner+'</g>';};
+ const bands=layers.map(l=>{
+  const top=H-l.hi,h=l.hi-l.lo,mid=top+h/2,peg=l.id==='R02-L04';
+  let b='<rect class="hit-shape layer-shape" x="'+r.post+'" y="'+top+'" width="'+(W-r.post*2)+'" height="'+h+'" rx="5" fill="'+(peg?'#f8c7a8':'#f2edf4')+'" stroke="#d1c2d6" stroke-width="6"/>';
+  if(peg){
+   const boardY=H-1795,boardH=760;
+   b+='<rect x="'+(r.post+15)+'" y="'+boardY+'" width="'+(W-r.post*2-30)+'" height="'+boardH+'" rx="8" fill="#d35c30" pointer-events="none"/><rect x="'+(r.post+15)+'" y="'+boardY+'" width="'+(W-r.post*2-30)+'" height="'+boardH+'" fill="url(#front-holes)" pointer-events="none"/>';
+   b+=text(W/2,boardY+boardH/2,75,'洞洞板','#fff','font-weight="700"')+text(W/2,top+h-50,52,'置物平台','#5a2d23');
+  }else if(r.id==='P01'){
+   const beamY=H-r.beams[r.layers.indexOf(l)];
+   for(const x of [W*.14,W*.38,W*.62,W*.86]){
+    const bottom=Math.min(top+h-30,beamY+275);
+    b+='<path d="M '+x+' '+beamY+' C '+(x-95)+' '+(beamY+80)+' '+(x-110)+' '+(bottom-20)+' '+x+' '+bottom+' C '+(x+110)+' '+(bottom-20)+' '+(x+95)+' '+(beamY+80)+' '+x+' '+beamY+'" stroke="#25343d" stroke-width="19" fill="none" pointer-events="none"/>';
+   }
+   b+=text(W/2,top+45,70,pickerLayerName(r,l),'#153d65','font-weight="700"');
+  }else if(!r.boxes.some(b=>b.layer===l.id))b+=text(W/2,mid,Math.min(65,h*.34),'整层库位','#4b1055','font-weight="700"');
+  b+=text(-36,mid,54,l.id.slice(-2),'#4b1055','font-weight="700"');
+  return group(l.id,pickerLayerName(r,l),b,'layer-hit');
+ }).join('');
+ const frame='<rect x="0" y="0" width="'+r.post+'" height="'+H+'" fill="'+r.frame+'"/><rect x="'+(W-r.post)+'" y="0" width="'+r.post+'" height="'+H+'" fill="'+r.frame+'"/>'+r.beams.map(b=>'<rect x="'+r.post+'" y="'+(H-b-25)+'" width="'+(W-r.post*2)+'" height="50" rx="3" fill="'+r.beam+'"/>').join('');
+ const boxMarkup=boxes.map(b=>{
+  const dark=['#eac315','#f0c51b','#e8bf11','#f1c921','#edc321','#f1c619','#e0b915','#a6bec2'].includes(b.color);
+  const inner='<rect class="hit-shape box-shape" x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'" rx="10" fill="'+b.color+'" stroke="#26313a" stroke-width="8" '+(b.behind?'stroke-dasharray="22 15"':'')+'/><path d="M '+(b.x+8)+' '+(b.y+23)+' H '+(b.x+b.w-8)+'" stroke="#fff" opacity=".4" stroke-width="8" pointer-events="none"/>'+text(b.x+b.w/2,b.y+b.h/2,Math.min(82,b.h*.42,b.w*.25),b.id.slice(-3),dark?'#382909':'#fff','font-weight="700"')+(b.behind?text(b.x+b.w/2,b.y+b.h*.80,33,'后方工具箱','#fff'):'');
+  return group(b.id,b.name,inner,'box-hit');
+ }).join('');
+ return '<svg class="front-svg" viewBox="'+V+'" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="'+esc(r.id+'货架正视图')+'"><defs><pattern id="front-holes" patternUnits="userSpaceOnUse" width="86" height="64"><circle cx="43" cy="32" r="12" fill="#813b29"/></pattern></defs>'+bands+'<g pointer-events="none">'+frame+'</g>'+boxMarkup+'</svg>';
+}
+function renderPlacePicker(){
+ const elem=$('#place'),current=elem.value,canonical=modelPlace(current);
+ if(current!==picker.lastValue){picker.lastValue=current;if(canonical&&frontById.has(canonical.slice(0,3))){const next=canonical.slice(0,3);if(picker.rack!==next){picker.rack=next;picker.zoom='';}}}
+ $('#chosenPlaceLabel').textContent=current?'当前库位：'+(canonical&&current!==canonical?canonical+'（原 '+current+'）':current):'尚未选择库位';
+ const root=$('#pickerRacks'),front=$('#pickerFront'),r=frontById.get(picker.rack);
+ root.hidden=!!r;front.hidden=!r;$('#pickerBack').hidden=!r;
+ if(!r){root.innerHTML=racks.map(x=>{const count=x.layers.flatMap(l=>[l.id,...l.boxes]).filter(p=>optionsForPhysical(p).length>0).length;return '<button type="button" class="picker-card" data-picker-rack="'+esc(x.id)+'"><b>'+esc(x.name)+'</b><small>'+esc(x.id)+' · '+x.layers.length+'层</small><span>'+count+'个可选库位 ›</span></button>';}).join('');return;}
+ $('#pickerRackTitle').textContent=(rackById.get(r.id)?.name||r.id)+' · '+r.id+'　'+r.w+'×'+r.h+' mm（正面）';
+ $('#rackDiagram').innerHTML=rackSvg(r);
+ $('#pickerHint').textContent=picker.ambiguous?'该区域有多个历史库存位置，请在下方选准确来源。':'点击真实箱体或层内空白区域选择库位。小箱可先放大所在层；灰色位置不可选。';
+ $('#pickerZoom').innerHTML='<button type="button" data-picker-zoom="" aria-pressed="'+(!picker.zoom)+'">整架</button>'+r.layers.map(l=>'<button type="button" data-picker-zoom="'+esc(l.id)+'" aria-pressed="'+(picker.zoom===l.id)+'">'+esc(r.id==='P01'?l.name:'L'+l.id.slice(-2))+'</button>').join('');
+ const chosenLayer=r.layers.find(l=>l.id===picker.zoom),amb=picker.ambiguous;
+ let choices='';
+ if(amb){choices='<p class="tip">请选择准确的历史来源：</p>'+optionsForPhysical(amb).map(o=>'<button type="button" data-exact-place="'+esc(o.value)+'">'+esc(o.textContent)+'</button>').join('');}
+ else if(chosenLayer){const ids=[chosenLayer.id,...r.boxes.filter(b=>b.layer===chosenLayer.id).map(b=>b.id)];choices=ids.map(p=>'<button type="button" data-pick-place="'+esc(p)+'" '+(optionsForPhysical(p).length?'':'disabled')+' aria-pressed="'+(canonical===p)+'">'+esc(p===chosenLayer.id?'本层 / 台面':p.slice(-3))+'</button>').join('');}
+ $('#pickerChoices').innerHTML=choices;
+}
+$('#pickerRacks').onclick=e=>{const b=e.target.closest('[data-picker-rack]');if(b&&frontById.has(b.dataset.pickerRack)&&!pickerBusy()){picker.rack=b.dataset.pickerRack;picker.zoom='';picker.ambiguous='';renderPlacePicker();}};
+$('#pickerBack').onclick=()=>{if(!pickerBusy()){picker.rack='';picker.zoom='';picker.ambiguous='';renderPlacePicker();}};
+$('#rackDiagram').onclick=e=>{const hit=e.target.closest('[data-pick-place]');if(hit)selectPhysical(hit.dataset.pickPlace);};
+$('#rackDiagram').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){const hit=e.target.closest('[data-pick-place]');if(hit){e.preventDefault();selectPhysical(hit.dataset.pickPlace);}}};
+$('#pickerZoom').onclick=e=>{const b=e.target.closest('[data-picker-zoom]');if(b&&!pickerBusy()){picker.zoom=b.dataset.pickerZoom;picker.ambiguous='';renderPlacePicker();}};
+$('#pickerChoices').onclick=e=>{const b=e.target.closest('button');if(b){if(b.dataset.exactPlace)chooseExactPlace(b.dataset.exactPlace);else if(b.dataset.pickPlace)selectPhysical(b.dataset.pickPlace);}};
+
 function updateFields(preferredPlace=''){
  const i=get(chosen),isNew=action==='in'&&newMode,oldPlace=preferredPlace||$('#place').value,oldLoan=$('#loan').value;
  $('#formTitle').textContent='物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'选择已有物资':'新增物资建档';
@@ -254,7 +336,7 @@ function updateFields(preferredPlace=''){
  $('#loanBlock').hidden=!isReturn;$('#conditionBlock').hidden=!isReturn;$('#dueBlock').hidden=!isBorrow;
  $('#due').required=isBorrow;$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
  $('#noteLabel').childNodes[0].textContent=isInspect?'检查备注':'用途 / 备注';
- $('#submit').textContent=isInspect?'确认检查结果':'确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':'存放库位';
+ $('#submit').textContent=isInspect?'确认检查结果':'确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位（列表选择）':'存放库位（列表选择）';$('#placePicker h3').textContent=isReturn?'图形化选择归还库位':action==='out'||action==='borrow'?'图形化选择来源库位':'图形化选择存放库位';
  $('#toolPendingText').textContent=state.inspectionAvailable===false?'检查状态暂不可用':'扫码确认 / '+ToolInspection.active(state).length+' 项周期待检';
  if(isInspect){
   $('#personLabel').childNodes[0].textContent=isEditor()&&session?.issuer==='dingtalk'&&session.person?'检查人（钉钉账号）':'检查人（手动填写）';
@@ -284,6 +366,7 @@ function updateFields(preferredPlace=''){
  $('#quantityHint').textContent=action==='in'?'同规格多件共用一个二维码，填写实际入库件数。':isReturn?'按实际归还件数登记，不得超过借单未还数量。':'按实际件数登记，不得超过所选库位可用数量。';
  $('#note').required=(isReturn&&!!loan?.id.startsWith('legacy:'))||(action==='out'&&i?.mode!=='消耗领用');
  $('#note').placeholder=$('#note').required?'请填写原因或核对说明':'选填';
+ renderPlacePicker();
 }
 function changeAction(a){if(saving||pending||inspectionPending)return;const was=action;action=a;newMode=false;
  if(a==='inspect'&&!ToolInspection.eligible(get(chosen))&&chosen){clearLookupSelection();query.value='';}
@@ -446,7 +529,7 @@ function decodeImage(source,w,h){
  const pix=ctx.getImageData(0,0,canvas.width,canvas.height);return window.jsQR?.(pix.data,pix.width,pix.height,{inversionAttempts:'attemptBoth'})?.data||'';
 }
 function acceptScan(text){const c=parseCode(text);if(!c){$('#scanHint').textContent='不是本实验室有效物资标签，请重新扫描。';return false;}if(!get(c)){$('#scanHint').textContent='台账未找到编号 '+c+'，请核对标签。';return false;}
- if(!selectItem(c)){ $('#scanHint').textContent='此物资不属于本次操作范围。';return false;}stopCamera();scanDialog.close();note('已识别物资 '+c+'，请核对后提交。');return true;}
+ if(!selectItem(c)){ $('#scanHint').textContent='此物资不属于本次操作范围。';return false;}stopCamera();scanDialog.close();note('已识别物资 '+canonicalCode(c)+(canonicalCode(c)!==c?'（原 '+c+'）':'')+'，请核对后提交。');return true;}
 $('#scan').onclick=()=>{if(!pending&&!inspectionPending&&!saving){scanDialog.showModal();$('#scanHint').textContent='请选择摄像头扫描，或拍照识别。';}};
 $('#closeScan').onclick=()=>scanDialog.close();scanDialog.addEventListener('close',stopCamera);
 $('#startCamera').onclick=async()=>{

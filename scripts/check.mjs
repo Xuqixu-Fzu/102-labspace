@@ -122,6 +122,21 @@ for(const m of movementHtml.matchAll(/\s(?:src|href)="([^"]+)"/g)){
  movementSeen.push(name);
 }
 if(JSON.stringify(movementSeen)!==JSON.stringify(movementRuntime))throw Error('Registration runtime mismatch');
+// The 2D destination view must preserve every real 3D inventory address and
+// the actual projected box footprint, including the stacked R01-L04 boxes.
+runInNewContext(await read('src/boxes.js'),layoutScope);
+const frontScope={window:{}};runInNewContext(await read('movement-assets/locations.js'),frontScope);
+const actual=layoutScope.window.inventoryMap,fronts=frontScope.window.LAB102_FRONTS;
+const frontIds=fronts.flatMap(r=>[...r.layers,...r.boxes].map(x=>x.id));
+const expectedIds=[...actual.layers,...actual.slots].map(x=>x.id);
+if(fronts.length!==4||frontIds.length!==66||new Set(frontIds).size!==66||expectedIds.some(id=>!frontIds.includes(id)))throw Error('Front-view destination map differs from the 3D model');
+for(const r of fronts){
+ const object=actual.layers.find(l=>l.id.startsWith(r.id+'-')).object;
+ const rack=layout.objects.find(x=>x.id===object);
+ if(r.w!==Math.round(rack.w*1000)||r.h!==Math.round(rack.h*1000))throw Error('Front-view rack dimensions differ: '+r.id);
+ for(const b of r.boxes){const slot=actual.slots.find(x=>x.id===b.id);if(!slot||b.layer!==slot.layer||b.x!==Math.round((rack.w/2-slot.x-slot.w/2)*1000)||b.y!==Math.round((rack.h-slot.y-slot.h)*1000)||b.w!==Math.round(slot.w*1000)||b.h!==Math.round(slot.h*1000))throw Error('Front-view crate footprint differs: '+b.id);}
+}
+
 const movementForm=await read('movement-assets/form.js'),movementDing=await read('movement-assets/dingtalk.js');
 if(!movementForm.includes("credentials:'omit'")||!movementDing.includes('/api/dingtalk/session')||!movementDing.includes('tag.integrity='))throw Error('Registration authorization boundary changed');
 if(/(?:localStorage|sessionStorage)\.setItem|(?:client_secret|ClientSecret)\s*[:=]/.test(movementForm+'\n'+movementDing))throw Error('Private registration credential exposure');

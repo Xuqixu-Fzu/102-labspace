@@ -3,7 +3,7 @@
 (function(root){
  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const eligible=i=>!!i&&!i.archivedAt&&i.category==='工具';
- const get=(state,code)=>state.inspections?.find(x=>x.code===code)||null;
+ const get=(state,code)=>state.inspections?.find(x=>x.code===(Object.hasOwn(state.codeAliases||{},code)?state.codeAliases[code]:code))||null;
  const labels={'unconfigured':'未设置检查周期','disabled':'已停用','no-stock':'无在册实物','not-yet':'待首次检查','ok':'未到期','due':'今日到期 · 待检','overdue':'已逾期 · 待检','quantity-changed':'新增实物 · 待检','issue':'异常待处理'};
  const status=s=>!s?'检查状态暂不可用':s.status==='overdue'?'逾期 '+s.overdueDays+' 天':labels[s.status]||'待核对';
  const tag=s=>'<span class="inspection-tag'+(s?.pending?' is-pending':'')+'" data-status="'+esc(s?.status||'unavailable')+'">'+esc(status(s))+'</span>';

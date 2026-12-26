@@ -158,3 +158,23 @@ footer{flex-wrap:wrap;gap:8px}
 .identity-matches p{font-size:13px;margin:4px 0 8px;line-height:1.5}
 .identity-matches .search-result{margin:6px 0;width:100%;min-height:44px;text-align:left}
 .identity-matches .actions button{min-height:44px}
+
+/* Physical front elevation. Rack and crate colors retain their actual model colors. */
+.place-picker{margin-top:16px;padding:13px;border:1px solid #dbcae4;border-radius:13px;background:linear-gradient(145deg,#fff,#f5ebf8);min-width:0}
+.picker-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.picker-head h3{margin:0 0 5px;font-size:16px;color:#4b1055}
+.picker-head p{font-size:13px;font-weight:750;color:#660874;overflow-wrap:anywhere}
+.picker-racks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.picker-card{display:grid;gap:5px;padding:10px;min-height:80px;text-align:left;border:1px solid #ccafda;color:#4b1055;background:#fff;min-width:0}
+.picker-card:hover{background:#f5e9f8;border-color:#98206c}.picker-card b{font-size:15px}.picker-card small{font-size:12px;color:#66536e}.picker-card span{font-size:12px;color:#660874}
+.picker-title{text-align:center;font-size:14px;font-weight:750;color:#4b1055;margin:4px 0 8px}
+.rack-diagram{display:grid;place-items:center;background:#fff;border:1px solid #e1d4e9;border-radius:10px;overflow:hidden;padding:4px}
+.front-svg{display:block;width:100%;max-height:510px;height:auto;overflow:visible;touch-action:manipulation}
+.front-hit{cursor:pointer;outline:none}.front-hit.unavailable{cursor:not-allowed;opacity:.42}
+.front-hit.selected .hit-shape{stroke:#b127bd;stroke-width:22;paint-order:stroke fill;filter:drop-shadow(0 0 7px #660874)}
+.front-hit:not(.unavailable):hover .hit-shape,.front-hit:focus-visible .hit-shape{stroke:#660874;stroke-width:15}
+.front-hit.selected .layer-shape{fill:#e7c4ed}.picker-zoom,.picker-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:6px;margin-top:8px}
+.picker-zoom button,.picker-choices button{min-height:44px;padding:6px;font-size:13px;overflow-wrap:anywhere}
+.picker-zoom button[aria-pressed=true],.picker-choices button[aria-pressed=true]{background:#660874;color:#fff;border-color:#660874}
+.picker-choices p{grid-column:1/-1;margin:1px 0;font-weight:650}
+@media(max-width:520px){.place-picker{padding:10px}.picker-racks{gap:7px}.picker-card{padding:9px}.front-svg{max-height:460px}}
