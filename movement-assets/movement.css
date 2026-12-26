@@ -239,12 +239,26 @@ footer{flex-wrap:wrap;gap:8px}
 @media(max-width:600px){.txn-list-row{gap:8px;padding:11px}.txn-row-action{min-width:62px;padding:9px 8px}.txn-row-title strong{font-size:14px}.txn-row-meta{gap:4px 7px}.txn-badge{font-size:11px}}
 @media(max-width:360px){#inventoryQuery .searchline button,#returnListPanel .searchline button{min-width:48px;font-size:13px;padding:8px}.txn-metadata{grid-template-columns:minmax(0,1fr)}}
 
-/* Keep the native date picker within the same field edges as other controls.
-   The date gets a dedicated row on phones; desktop controls stay aligned. */
+/* Use a normal, bounded field and our own accessible calendar rather than a
+   native date widget whose intrinsic metrics vary by mobile WebView. */
 #movementQuantityFields.borrow-fields{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
 #movementQuantityFields.borrow-fields>label{min-width:0;max-width:100%}
-#movementQuantityFields.borrow-fields #quantity,#movementQuantityFields.borrow-fields #due{display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:46px;min-height:46px;line-height:24px;font-size:16px;margin-top:5px;padding:10px 12px}
-#due{text-align:start}
-#due::-webkit-date-and-time-value{min-height:24px;text-align:left;margin:0}
-#due::-webkit-datetime-edit{padding:0}
+#movementQuantityFields.borrow-fields #quantity{display:block;box-sizing:border-box;width:100%;max-width:100%;min-width:0;height:46px;min-height:46px;line-height:24px;font-size:16px;margin-top:5px;padding:10px 12px}
+#dueControl{appearance:none;-webkit-appearance:none;display:flex;align-items:center;justify-content:space-between;gap:10px;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:46px;min-height:46px;max-height:46px;padding:0 12px;margin-top:5px;border:1px solid #bb9ac0;border-radius:10px;background:white;color:#4d2452;font-size:16px;line-height:1.25;text-align:left;overflow:hidden;cursor:pointer}
+#dueControl .date-value{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;pointer-events:none}
+#dueControl .date-icon{flex:none;color:#84508b;pointer-events:none}
+#dueControl.date-empty .date-value{color:#84508b}
+#dueControl:focus-visible{outline:3px solid #84338e;outline-offset:2px}
+#dueDialog{width:min(390px,calc(100vw - 20px));padding:16px 12px}
+#dueDialog .section-title{margin-bottom:12px}
+.calendar-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin:0 0 12px}
+.calendar-nav strong{text-align:center;color:#4b1055;white-space:nowrap;font-size:16px}
+.calendar-nav button{min-height:44px;padding:8px 10px}
+.calendar-week,.calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.calendar-week{padding-bottom:6px;text-align:center;font-size:13px;font-weight:650;color:#66536e}
+.calendar-days .calendar-day{min-width:0;min-height:44px;padding:0;border:1px solid #dfcde6;border-radius:8px;font-size:14px;text-align:center;background:#fff;color:#45204d}
+.calendar-days .calendar-day.today{border-color:#660874}
+.calendar-days .calendar-day[aria-pressed=true]{background:linear-gradient(135deg,#660874,#98206c);color:white;border-color:#660874}
+.calendar-days .calendar-day:disabled{opacity:.38;background:#f4edf5}
+.calendar-days .calendar-day:focus-visible{outline:2px solid #84338e;outline-offset:1px}
 @media(max-width:600px){#movementQuantityFields.borrow-fields{grid-template-columns:minmax(0,1fr);gap:0}#movementQuantityFields.borrow-fields #dueBlock{margin-top:12px}}

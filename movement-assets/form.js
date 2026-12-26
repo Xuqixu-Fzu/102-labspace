@@ -248,7 +248,31 @@ function renderReturnList(){
   return '<article class="txn-list-row"><div class="txn-row-main"><div class="txn-row-title"><strong>'+esc(i?.name||l.code)+'</strong><span class="txn-badge '+(overdue?'overdue':'')+'">'+esc(l.legacy?'期初待核':overdue?'已逾期':'未归还')+'</span></div><small>'+esc(l.code)+' · '+esc(i?.spec||'—')+'</small><div class="txn-row-meta"><span>未还 <b>'+esc(l.outstanding)+' '+esc(i?.unit||'件')+'</b></span><span>原库位 '+esc(displaySource(l.source))+'</span><span>借用人 '+esc(l.legacy?'待核对':l.person||'—')+'</span><span>应还 '+safeDate(l.due)+'</span></div><small>借单 '+esc(l.legacy?'期初外借待核':l.id)+' · 借出 '+safeDate(l.at)+'</small></div><button type="button" class="primary txn-row-action" data-return-code="'+esc(l.code)+'" data-return-loan="'+esc(l.id)+'" '+(i&&!privateLoading?'':'disabled')+'>归还</button></article>';
  }).join(''):'<p class="browse-empty">'+(q?'没有匹配的未归还记录。':'当前没有未归还的物资。')+'</p>');
 }
-function resetTxnFields(){ $('#quantity').value='1';$('#note').value='';$('#condition').value='完好';$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);if(!isEditor()||session?.issuer!=='dingtalk')$('#person').value='';$('#result').hidden=true;}
+const dueDialog=$('#dueDialog');
+let dueCalendarYear=0,dueCalendarMonth=0;
+const dueToday=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,10);
+const dueISO=(year,month,day)=>String(year).padStart(4,'0')+'-'+String(month+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+function validDueDate(value){return /^\d{4}-\d{2}-\d{2}$/.test(value)&&!Number.isNaN(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value&&value>=dueToday();}
+function syncDueDisplay(){const value=$('#due').value;$('#dueVisual').textContent=value||'请选择日期';$('#dueControl').classList.toggle('date-empty',!value);$('#dueControl').setAttribute('aria-label','预计归还日期（必填）：'+(value||'请选择日期'));}
+function renderDueCalendar(){
+ const today=dueToday(),year=dueCalendarYear,month=dueCalendarMonth,selected=$('#due').value;
+ const first=new Date(Date.UTC(year,month,1)),leading=(first.getUTCDay()+6)%7,days=new Date(Date.UTC(year,month+1,0)).getUTCDate();
+ $('#dueMonthTitle').textContent=year+'年'+(month+1)+'月';$('#duePrev').disabled=dueISO(year,month,1).slice(0,7)<=today.slice(0,7);$('#dueNext').disabled=year===9999&&month===11;
+ let html='<span class="calendar-blank" aria-hidden="true"></span>'.repeat(leading);
+ for(let day=1;day<=days;day++){const date=dueISO(year,month,day);html+='<button type="button" class="calendar-day'+(date===today?' today':'')+'" data-due-date="'+date+'" aria-label="'+date+(date===today?' 今天':'')+'" aria-pressed="'+(date===selected)+'" '+(date<today?'disabled':'')+'>'+day+'</button>';}
+ $('#dueDays').innerHTML=html;
+}
+function openDueCalendar(){if(pageView!=='movement'||action!=='borrow'||pickerBusy()||dueDialog.open)return;
+ const reference=validDueDate($('#due').value)?$('#due').value:dueToday();dueCalendarYear=Number(reference.slice(0,4));dueCalendarMonth=Number(reference.slice(5,7))-1;renderDueCalendar();dueDialog.showModal();$('#dueControl').setAttribute('aria-expanded','true');
+ const focus=$('#dueDays [aria-pressed="true"]:not(:disabled)')||$('#dueDays button:not(:disabled)');focus?.focus();
+}
+function shiftDueCalendar(delta){const next=new Date(Date.UTC(dueCalendarYear,dueCalendarMonth+delta,1));if(next.getUTCFullYear()>9999||dueISO(next.getUTCFullYear(),next.getUTCMonth(),1).slice(0,7)<dueToday().slice(0,7))return;dueCalendarYear=next.getUTCFullYear();dueCalendarMonth=next.getUTCMonth();renderDueCalendar();}
+function closeDueCalendar(){$('#dueControl').setAttribute('aria-expanded','false');if(dueDialog.open)dueDialog.close();}
+$('#dueControl').onclick=openDueCalendar;
+$('#dueClose').onclick=closeDueCalendar;$('#duePrev').onclick=()=>shiftDueCalendar(-1);$('#dueNext').onclick=()=>shiftDueCalendar(1);
+$('#dueDays').onclick=e=>{const button=e.target.closest('[data-due-date]');if(!button||button.disabled||!validDueDate(button.dataset.dueDate))return;$('#due').value=button.dataset.dueDate;syncDueDisplay();closeDueCalendar();};
+dueDialog.addEventListener('close',()=>{if(dueDialog.open)return;$('#dueControl').setAttribute('aria-expanded','false');if(pageView==='movement'&&action==='borrow')$('#dueControl').focus();});
+function resetTxnFields(){ $('#quantity').value='1';$('#note').value='';$('#condition').value='完好';$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);syncDueDisplay();if(!isEditor()||session?.issuer!=='dingtalk')$('#person').value='';$('#result').hidden=true;}
 function openBorrowForm(code,scope=''){
  if(pickerBusy())return;
  const i=get(code);if(!i||i.mode==='消耗领用'||!(scope?atPlace(i,scope):i.positions).some(p=>p.ready>0))return;
@@ -358,7 +382,7 @@ function updateFields(preferredPlace=''){
  $('#personLabel').hidden=isInspect&&!i;$('#noteLabel').hidden=isInspect&&!i;$('#person').required=!isInspect||!!i;
  $('#toolInspectionPanel').hidden=!isInspect;
  $('#loanBlock').hidden=!isReturn;$('#conditionBlock').hidden=!isReturn;$('#dueBlock').hidden=!isBorrow;$('#loanSelectLabel').hidden=isReturn;$('#returnLoanSummary').hidden=!isReturn;$('#toggleReturnPlace').hidden=!isReturn;$('#placePicker').hidden=isBorrow||(isReturn&&!returnPickerExpanded);$('#quantityLabel').childNodes[0].textContent=isReturn?'本次归还数量':isBorrow?'借取数量':'数量';
- $('#movementQuantityFields').classList.toggle('borrow-fields',isBorrow);$('#due').required=isBorrow;$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
+ $('#movementQuantityFields').classList.toggle('borrow-fields',isBorrow);if(isBorrow)syncDueDisplay();$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
  $('#noteLabel').childNodes[0].textContent=isInspect?'检查备注':isReturn?'归还说明':isBorrow?'借取用途 / 使用台架':'用途 / 备注';if(isReturn)$('#personLabel').childNodes[0].textContent=isEditor()&&session?.issuer==='dingtalk'&&session.person?'归还人（钉钉账号）':'归还人（手动填写）';
  $('#submit').textContent=isInspect?'确认检查结果':'确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':isBorrow?'借取来源库位':'存放库位（列表选择）';$('#placePicker h3').textContent=isReturn?'图形化选择归还库位':action==='out'||action==='borrow'?'图形化选择来源库位':'图形化选择存放库位';
  $('#toolPendingText').textContent=state.inspectionAvailable===false?'检查状态暂不可用':'扫码确认 / '+ToolInspection.active(state).length+' 项周期待检';
@@ -496,7 +520,7 @@ function payload(){
  const p={action,code:isNew?'':chosen,place:$('#place').value,quantity:/^\d+$/.test($('#quantity').value)?Number($('#quantity').value):NaN,person:$('#person').value.trim(),note:$('#note').value.trim(),version:state.version,request:crypto.randomUUID().replaceAll('-','')};
  if(!Number.isSafeInteger(p.quantity)||p.quantity<1)throw Error('数量须为正整数且在安全精度范围内');if(!p.place||!p.person)throw Error('请核对库位和登记人');
  if(isNew){p.newItem=newIdentity();if(!p.newItem.name||!p.newItem.category||!p.newItem.unit)throw Error('请填写新物资名称、分类和计量单位');if(matchingNew(p.newItem).length)throw Error('已有相同物资，请点击匹配档案并使用原编号入库');}
- if(action==='borrow'){if(i.mode==='消耗领用')throw Error('消耗品请选择出库');p.due=$('#due').value;if(!p.due)throw Error('请选择预计归还日期');if(!p.note)throw Error('请填写借取用途');const source=i.positions.find(x=>x.place===p.place);if(!source||p.quantity>source.ready||(borrowScope&&modelPlace(source.place)!==borrowScope))throw Error('请核对所选库位和可借数量');}
+ if(action==='borrow'){if(i.mode==='消耗领用')throw Error('消耗品请选择出库');p.due=$('#due').value;if(!validDueDate(p.due))throw Error('请选择今天或之后的预计归还日期');if(!p.note)throw Error('请填写借取用途');const source=i.positions.find(x=>x.place===p.place);if(!source||p.quantity>source.ready||(borrowScope&&modelPlace(source.place)!==borrowScope))throw Error('请核对所选库位和可借数量');}
  if(action==='return'){
   const l=selectedReturnChoice();if(!l||l.code!==chosen||l.id!==$('#loan').value)throw Error('请返回列表选择有效的未结借单');if(p.quantity>l.outstanding)throw Error('归还数量超过未还余额');p.loanId=l.legacy?'':l.id;p.source=l.source;p.condition=$('#condition').value;if((l.legacy||p.condition==='待检'||(modelPlace(p.place)||p.place)!==(modelPlace(l.source)||l.source))&&!p.note)throw Error('请填写异常、异位或期初外借核对说明');
  }
@@ -565,7 +589,7 @@ $('#scanImage').onchange=async e=>{
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();else if(!saving&&!pending&&!inspectionPending)loadState().then(loadPrivate).catch(()=>{});});
 window.addEventListener('pagehide',()=>stopCamera());
 setInterval(async()=>{if(document.hidden||!session)return;try{const cfg=await api('/api/edit-access');if(session&&session.generation!==cfg.generation){state.editAccess=cfg;clearSession();note('编辑权限已更新，请重新解锁',true);}}catch{}},30000);
-$('#due').min=new Date(Date.now()+8*3600000).toISOString().slice(0,10);$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);
+$('#due').value=new Date(Date.now()+7*86400000+8*3600000).toISOString().slice(0,10);syncDueDisplay();
 renderPageView();renderSearch();updateFields();syncLock();loadState().then(()=>{const code=parseCode(new URLSearchParams(location.search).get('item'));if(code&&get(code))selectItem(code);}).catch(e=>{$('#connection').textContent='云端连接失败';note(e?.network?e.message:'无法连接云端，刷新后重试。',true);});
 
 /* This is a separate, read-only view. Its physical selection and filters are
