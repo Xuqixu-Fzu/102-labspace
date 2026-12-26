@@ -2472,7 +2472,7 @@ function renderObject(o){
       addFrame([.10,...shelfYs],[.10]);
       shelfYs.forEach(addDeck);
       const blue="#126db2",deepBlue="#16478c",yellow="#eac315",black="#272b2e";
-      const addBox=(x,baseY,w,h,d,color,z=0,style="open")=>{
+      const addBox=(x,baseY,w,h,d,color,z=0,style="closed")=>{
         const bodyH=h-.028;
         addCase(x,baseY+.008+bodyH/2,z,w,bodyH,d,color,shelfTint(color,1.12),style);
       };

@@ -73,7 +73,7 @@ const regions=[
  ["// ---------- Embedded SolidWorks","// Storage display only:","0ef44462c74576d0b3d30af1bdacda1a52c84c39d4a84e2bfdfd727beac07d5f",false],
  ["// New pump-side storage geometry.","function renderObject(o){","c8527fd60e4487cd148e087937b8178815293e0e6c4b6754b06277275e48342f",false],
  ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","25f018a1d129cb4b90fde203a91269b9b1c68bb90f44f629314847b23f7a2d06",false],
- ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","dc63625d51c42e79044dc45ed9cbb943c819a17b9caa320cb9eef2ee81aaeeed",false],
+ ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","711ba2e59c349c37c12959ea00636b541ab4cd59455c1ef9ea7145c0ad803b4b",false],
  ["    }else if(o.id===\"tool-rack-2\"){","      const binDepth=","fd8959289be4613d2814c86a0ced5c596216818d3fad7a134fabe91ab32ff9e2",false],
  ["      const binDepth=","    }else{\n      // Generic shelf fallback","fe3c9de74a12139a46ffef7ff8c1aa06dd8924007d8bd950975d4f8736231b56",false],
  ["    }else{\n      // Generic shelf fallback","function drawRackScreenAnnotations(","690a00a0c2d56e978cf73a7a006256e0f296cd28387438b87a0485d6fc6f88e8",false],
