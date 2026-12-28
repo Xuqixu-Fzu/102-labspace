@@ -4673,7 +4673,7 @@ function restoreStockView(saved){
   updateSelectionUI();
   window.scrollTo(saved.scrollX,saved.scrollY);
 }
-const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';
+const sharedStockOrigin=window.LAB102_DEPLOYMENT.inventoryOrigin;
 const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';
 function normalizeStockItem(raw){
   const id=String(raw||'').trim().toUpperCase();

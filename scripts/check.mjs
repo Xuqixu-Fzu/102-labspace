@@ -8,7 +8,7 @@ const read = p => readFile(new URL(p, root), 'utf8');
 const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','scripts/test-online-embed.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
   'assets/lab102-team-brand.png','assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
-const movementRuntime=['movement-assets/movement.css','movement-assets/pegboard-ui.css','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/tool-groups.js','movement-assets/pegboard-ui.js','movement-assets/inspection-ui.js','movement-assets/form.js','movement-assets/dingtalk.js'];
+const movementRuntime=['movement-assets/movement.css','movement-assets/pegboard-ui.css','movement-assets/photo-ui.css','movement-assets/deployment-config.js','movement-assets/photo-ui.js','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/tool-groups.js','movement-assets/pegboard-ui.js','movement-assets/inspection-ui.js','movement-assets/form.js','movement-assets/dingtalk.js'];
 for(const p of ['movement.html','movement-assets/JSQR-LICENSE.txt',...movementRuntime])entries.add(p);
 for (const p of entries) await access(new URL(p, root));
 const asset=await read('assets/cad-payloads.js');
@@ -100,7 +100,7 @@ const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
  let source=await read(p);
  if(p==='src/labspace.js'){
-   const allowed=["const sharedStockOrigin='https://lab102-inventory.twiggycat8.chatgpt.site';","const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';"];
+   const allowed=["const sharedStockOrigin=window.LAB102_DEPLOYMENT.inventoryOrigin;","const publicStockEmbed=location.origin==='https://xuqixu-fzu.github.io';"];
    for(const part of allowed){if(source.split(part).length!==2)throw Error('Online stock origin changed');source=source.replace(part,'');}
  }
  if (blocked.test(source)) throw new Error('Unscreened reference in public file: '+p);
@@ -137,11 +137,14 @@ for(const r of fronts){
  for(const b of r.boxes){const slot=actual.slots.find(x=>x.id===b.id);if(!slot||b.layer!==slot.layer||b.x!==Math.round((rack.w/2-slot.x-slot.w/2)*1000)||b.y!==Math.round((rack.h-slot.y-slot.h)*1000)||b.w!==Math.round(slot.w*1000)||b.h!==Math.round(slot.h*1000))throw Error('Front-view crate footprint differs: '+b.id);}
 }
 
+const deployScope={window:{}};runInNewContext(await read('movement-assets/deployment-config.js'),deployScope);
+const deployConfig=deployScope.window.LAB102_DEPLOYMENT,deployUrl=new URL(deployConfig.inventoryOrigin);
+if(deployUrl.protocol!=='https:'||deployUrl.origin!==deployConfig.inventoryOrigin||deployConfig.publicEntry!=='https://xuqixu-fzu.github.io/102-labspace/'||Object.keys(deployConfig).length!==2||!movementHtml.includes("img-src 'self' data: blob: "+deployConfig.inventoryOrigin))throw Error('Invalid portable inventory deployment origin');
 const movementForm=await read('movement-assets/form.js'),movementDing=await read('movement-assets/dingtalk.js');
 if(!movementForm.includes("credentials:'omit'")||!movementDing.includes('/api/dingtalk/session')||!movementDing.includes('tag.integrity='))throw Error('Registration authorization boundary changed');
 if(/(?:localStorage|sessionStorage)\.setItem|(?:client_secret|ClientSecret)\s*[:=]/.test(movementForm+'\n'+movementDing))throw Error('Private registration credential exposure');
 const html=await read('index.html');
-const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 const seenRuntime=[];
 for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
  if (!m[1].startsWith('./')) throw new Error('Site asset must be relative: '+m[1]);
