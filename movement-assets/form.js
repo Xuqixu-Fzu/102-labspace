@@ -105,12 +105,12 @@ function itemResult(i,place=''){
  const positions=place?atPlace(i,place):i.positions,ready=positions.reduce((n,p)=>n+Number(p.ready||0),0),hold=positions.reduce((n,p)=>n+Number(p.hold||0),0),away=positions.reduce((n,p)=>n+Number(p.away||0),0);
  const location=place?'':([...new Set(positions.map(p=>modelPlace(p.place)||String(p.place)))].filter(Boolean).join(' / ')||'未登记库位');
  const details=esc(i.spec||'无规格')+' · '+esc(i.mode)+(ToolGroups.key(i)?' · '+esc(ToolGroups.label(ToolGroups.key(i))):'')+(location?' · '+esc(location):'');
- return '<button type="button" class="search-result" data-code="'+esc(i.code)+'"'+(place?' data-scope="'+esc(place)+'"':'')+'><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+details+'</span><span class="subline result-balance">'+(place?'本位 ':'')+'可用 '+ready+' '+esc(i.unit)+' · 待检 '+hold+' · 外借 '+away+'</span>'+(isEditor()&&ToolInspection.eligible(i)?ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true):'')+'</button>';
+ return '<button type="button" class="search-result" data-code="'+esc(i.code)+'"'+(place?' data-scope="'+esc(place)+'"':'')+'><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+details+'</span><span class="subline result-balance">'+(place?'本位 ':'')+'可用 '+ready+' '+esc(i.unit)+' · 待检 '+hold+' · 外借 '+away+'</span>'+inspectionBadge(i)+'</button>';
 }
 function clearLookupSelection(){chosen='';$('#place').value='';$('#loan').value='';}
 function resetLookup(){if(saving||pending||inspectionPending)return;clearLookupSelection();query.value='';renderSearch();updateFields();}
 
-let state={version:0,items:[],initialized:false,editAccess:{}},privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=true,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
+let state={version:0,items:[],initialized:false,editAccess:{}},stateOwner=null,privateData={loans:[],legacy:[],receipts:[]},action='in',chosen='',newMode=true,session=null,pending=null,saving=false,expiryTimer=0,scanStream=null,scanTimer=0;
 const query=$('#query'),form=$('#movementForm'),unlock=$('#unlock'),scanDialog=$('#scanDialog');
 let photoJob=null,photoBusy=false,photoOwner='',photoNotice='';
 const photoPicker=MaterialPhotos.picker($('#photoPicker'),{onChange:()=>{updatePhotoPanel();syncLock();}});
@@ -179,7 +179,11 @@ function renderPageView(){
 function showInventoryQuery(){if(!pickerBusy())openBrowse('query');}
 let pinAttempt=0,pinBusy=false,inspectionPending=null,toolViewKey='',toolDueOpen=false,stateReadEpoch=0,stateAppliedEpoch=0,stateFresh=false,syncBusy=false,scanEpoch=0;
 function isEditor(){return !!session&&session.expires>Date.now()/1000&&session.generation===state.editAccess.generation;}
-function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
+const registrationStateReady=()=>isEditor()&&stateOwner===session&&state.view==='registration'&&stateFresh;
+ const inspectionStateReady=()=>registrationStateReady()&&state.inspectionAvailable===true&&Array.isArray(state.inspections);
+ function inspectionRecord(i){return inspectionStateReady()&&ToolInspection.eligible(i)?ToolInspection.get(state,i.code):null;}
+ function inspectionBadge(i){const s=inspectionRecord(i);return s?'<span class="query-inspection-line"><small>周期检查</small>'+ToolInspection.deadline(s,state.inspectionToday,true)+'</span>':'';}
+ function auth(){return session?{'X-Edit-Session':session.session,'X-Edit-CSRF':session.csrf}:{};}
 async function api(path,body,extra={}){
  const r=await lab102CloudFetch(path,{method:body===undefined?'GET':'POST',cache:'no-store',headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...extra},...(body===undefined?{}:{body:JSON.stringify(body)})}).catch(e=>{if(e?.network||(!(e instanceof TypeError)&&e?.name!=='AbortError'))throw e;throw Object.assign(Error('云端连接失败；当前网络下验证需要挂 VPN 后重试。'),{status:503,network:true});});
  let data;try{data=await r.json();}catch{throw Object.assign(Error('云端响应中断，请重新核对'),{status:r.status||503});}
@@ -188,7 +192,7 @@ async function api(path,body,extra={}){
 }
 function note(msg,error=false){const n=pageView==='return-list'?$('#returnStatus'):isBrowsePage()?$('#queryNotice'):$('#result');n.hidden=false;n.textContent=msg;n.classList.toggle('error',error===true);n.classList.toggle('warning',error==='warning');}
 function showSyncState(message){$('#connection').textContent=message;$('#retrySync').hidden=stateFresh;$('#retrySync').disabled=syncBusy||saving||!!pending||!!inspectionPending;}
-function markStateStale(){stateFresh=false;showSyncState(state.initialized?'云端未完全同步 · 请刷新':'云端连接失败');syncLock();if(action==='inspect')renderToolPanel(get(chosen));}
+function markStateStale(){stateFresh=false;showSyncState(state.initialized?'云端未完全同步 · 请刷新':'云端连接失败');syncLock();renderSearch();if(isBrowsePage())renderInventoryQuery();if(action==='inspect')renderToolPanel(get(chosen));}
 const canonicalCode=code=>Object.hasOwn(state.codeAliases||{},code)?state.codeAliases[code]:code;
 const oldCodes=code=>Object.keys(state.codeAliases||{}).filter(old=>state.codeAliases[old]===code);
 const get=code=>state.items.find(x=>x.code===canonicalCode(code)&&!x.archivedAt);
@@ -213,14 +217,14 @@ function syncLock(){
  $('#access').textContent=yes?'退出登记':'密码解锁';
  $('#access').disabled=saving;
  $('#privatePanel').hidden=!yes||pageView!=='movement'||action==='borrow'||action==='return';
- const tool=action==='inspect'?ToolInspection.get(state,chosen):null;
+ const tool=action==='inspect'?inspectionRecord(get(chosen)):null;
  $('#submit').hidden=action==='inspect'&&(!tool?.enabled||!tool.quantity);
  $('#submit').disabled=photoBusy||photoPicker.busy||!stateFresh||!state.initialized||saving||!!pending||!!inspectionPending||(action==='inspect'&&(!tool?.enabled||!tool.quantity))||(action==='return'&&(!isEditor()||!selectedReturnChoice()))||(action==='borrow'&&(!get(chosen)||get(chosen).mode==='消耗领用'||!$('#place').value||!pickerOptions().length))||(action==='out'&&(!get(chosen)||!$('#place').value||!pickerOptions().some(o=>o.value===$('#place').value)));
  $('#retry').hidden=!pending&&!inspectionPending;$('#retry').textContent=inspectionPending?'核对／重试同一检查':'核对／重试同一单';
  updatePhotoPanel();$('#retry').disabled=saving;$('#retrySync').disabled=syncBusy||saving||!!pending||!!inspectionPending;
 }
 function clearPrivate(){$('#toolHistory').replaceChildren();privateData={loans:[],legacy:[],receipts:[]};privateReady=false;privateLoading=false;privateEpoch++;$('#receipts').replaceChildren();$('#loan').replaceChildren();$('#loanTip').textContent='';$('#returnRows').replaceChildren();$('#returnLoanSummary').replaceChildren();$('#returnQuery').value='';$('#returnStatus').textContent='';if(pageView==='return-list')renderReturnList();}
-function clearSession(){if(session?.issuer==='dingtalk'){$('#person').value='';$('#person').readOnly=false;}session=null;stateAppliedEpoch=++stateReadEpoch;for(const k of ['view','inspectionAvailable','inspectionToday','inspections','nextCode','nextCodes','nextToolCodes'])delete state[k];toolDueOpen=false;$('#dueToolList').replaceChildren();if(action==='borrow'||action==='return'){$('#person').value='';$('#note').value='';}$('#toolConfirmed').checked=false;clearTimeout(expiryTimer);clearPrivate();syncLock();renderSearch();updateFields();if(isBrowsePage())renderInventoryQuery();}
+function clearSession(){if(session?.issuer==='dingtalk'){$('#person').value='';$('#person').readOnly=false;}session=null;stateOwner=null;stateAppliedEpoch=++stateReadEpoch;for(const k of ['view','inspectionAvailable','inspectionToday','inspections','nextCode','nextCodes','nextToolCodes'])delete state[k];toolDueOpen=false;$('#dueToolList').replaceChildren();if(action==='borrow'||action==='return'){$('#person').value='';$('#note').value='';}$('#toolConfirmed').checked=false;clearTimeout(expiryTimer);clearPrivate();syncLock();renderSearch();updateFields();if(isBrowsePage())renderInventoryQuery();}
 async function loadPrivate(){
  if(!isEditor())return false;
  const current=session,epoch=++privateEpoch;privateLoading=true;privateReady=false;
@@ -230,19 +234,24 @@ async function loadPrivate(){
  catch(e){if(session!==current||epoch!==privateEpoch)return false;if(e.status===403)clearSession();else{privateData={loans:[],legacy:[],receipts:[]};$('#receipts').textContent='暂未同步最近操作记录，请刷新。';$('#toolHistory').replaceChildren();note(e.message,true);}return false;}
  finally{if(session===current&&epoch===privateEpoch){privateLoading=false;updateFields();if(pageView==='return-list')renderReturnList();syncLock();}}
 }
-async function loadState(){
+async function loadState(retried=false){
  const epoch=++stateReadEpoch,current=isEditor()?session:null;
  try{
   const next=current?await api('/api/state/private',{view:'registration'},auth()):await api('/api/state');
   if((current&&(session!==current||!isEditor()))||(!current&&isEditor()))return false;
   // A slower old response must not replace newly confirmed stock or identity.
-  if(epoch<stateAppliedEpoch||Number(next.version)<Number(state.version)||Number(next.editAccess?.generation||0)<Number(state.editAccess?.generation||0))return stateFresh;
-  stateAppliedEpoch=epoch;state=next;stateFresh=!!state.initialized;
+  if(epoch<stateAppliedEpoch)return current?registrationStateReady():stateFresh;
+  if(Number(next.version)<Number(state.version)||Number(next.editAccess?.generation||0)<Number(state.editAccess?.generation||0)){
+   if(current&&!retried&&session===current)return loadState(true);
+   return current?registrationStateReady():stateFresh;
+  }
+  if(current&&next.view!=='registration')throw Error('登记台账状态尚未同步，请重新刷新');
+  stateAppliedEpoch=epoch;state=next;stateOwner=current;stateFresh=!!state.initialized;
   if(chosen&&canonicalCode(chosen)!==chosen){chosen=canonicalCode(chosen);query.value=chosen;}if(selectedReturn)selectedReturn.code=canonicalCode(selectedReturn.code);syncNewCategories();
   if(session&&!isEditor())clearSession();
   showSyncState(state.initialized?'云端已同步':'台账正在初始化');$('#version').textContent='云端版本 '+state.version;
   if(chosen&&(!get(chosen)||(action==='inspect'&&!ToolInspection.eligible(get(chosen))))){chosen='';query.value='';}
-  renderSearch();updateFields();syncLock();if(isBrowsePage())renderInventoryQuery();if(pageView==='return-list')renderReturnList();return stateFresh;
+  renderSearch();updateFields();syncLock();if(isBrowsePage())renderInventoryQuery();if(pageView==='return-list')renderReturnList();return current?registrationStateReady():stateFresh;
  }catch(e){if(current&&session===current&&e.status===403)clearSession();if(epoch>=stateAppliedEpoch){stateAppliedEpoch=epoch;markStateStale();}throw e;}
 }
 let deepLinkPending=true;
@@ -438,7 +447,7 @@ function updateFields(preferredPlace=''){
  $('#formTitle').textContent=isNew?'新增物资建档':action==='in'?'补充已有库存':'物资'+actions[action];$('#newToggle').hidden=action!=='in';$('#newToggle').textContent=isNew?'补充已有库存 / 扫码':'新增物资建档';
  $('#newBlock').hidden=!isNew;$('#searchArea').hidden=isNew||action==='borrow'||action==='return'||action==='out';$('#backTxnList').hidden=!['borrow','return','out'].includes(action);$('#backTxnList').textContent=action==='return'?'返回未还列表':action==='out'?'返回出库物资':'返回可借物资';refreshNewIdentity();
  $('#itemSummary').hidden=!i||isNew;
- if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+(ToolGroups.key(i)?' · '+esc(ToolGroups.label(ToolGroups.key(i))):'')+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true)+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
+ if(i&&!isNew)$('#itemSummary').innerHTML='<div class="selected-item-head"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><button type="button" class="browse-return" data-change-item>更换物资</button></div><p class="subline">'+esc(i.spec||'—')+' · '+esc(i.mode)+(ToolGroups.key(i)?' · '+esc(ToolGroups.label(ToolGroups.key(i))):'')+'</p><div class="balance"><span>合计可用 '+sum(i,'ready')+'</span><span>待检 '+sum(i,'hold')+'</span><span>外借 '+sum(i,'away')+'</span></div>'+(ToolInspection.eligible(i)&&action!=='inspect'?'<div class="inspection-item-link">'+inspectionBadge(i)+'<button type="button" class="browse-return" data-inspect-item>工具检查</button></div>':'');
  const isReturn=action==='return',isBorrow=action==='borrow',isOut=action==='out',isInspect=action==='inspect';
  $('#movementForm').classList.toggle('transaction-detail',isReturn||isBorrow||isOut);
  if(isReturn||isBorrow||isOut){const change=$('#itemSummary [data-change-item]');if(change)change.hidden=true;const inspect=$('#itemSummary .inspection-item-link');if(inspect)inspect.hidden=true;}
@@ -456,7 +465,7 @@ function updateFields(preferredPlace=''){
  $('#movementQuantityFields').classList.toggle('borrow-fields',isBorrow);$('#movementQuantityFields').classList.toggle('return-fields',isReturn);if(isBorrow)syncDueDisplay();$('#personLabel').childNodes[0].textContent=(isBorrow?'借用人':'登记人')+(isEditor()&&session.issuer==='dingtalk'&&session.person?'（钉钉账号）':'（手动填写）');
  $('#noteLabel').childNodes[0].textContent=isInspect?'检查备注':isReturn?'归还说明':isBorrow?'借取用途 / 使用台架':isOut?'领用用途 / 去向说明':'用途 / 备注';if(isReturn)$('#personLabel').childNodes[0].textContent=isEditor()&&session?.issuer==='dingtalk'&&session.person?'归还人（钉钉账号）':'归还人（手动填写）';
  $('#submit').textContent=isInspect?'确认检查结果':'确认'+actions[action];$('#placeLabel').childNodes[0].textContent=isReturn?'实际归还库位':isBorrow?'借取来源库位':isOut?'出库来源库位':'存放库位（列表选择）';$('#placePicker h3').textContent=isReturn?'图形化选择归还库位':action==='out'||action==='borrow'?'图形化选择来源库位':'图形化选择存放库位';
- $('#toolPendingText').textContent=!isEditor()?'验证登记身份后查看':state.inspectionAvailable===false?'检查状态暂不可用':'扫码确认 / '+ToolInspection.active(state).length+' 项周期待检';
+ $('#toolPendingText').textContent=!isEditor()?'验证登记身份后查看':!inspectionStateReady()?'周期检查信息未同步':'扫码确认 / '+ToolInspection.active(state).length+' 项周期待检';
  if(isInspect){
   $('#personLabel').childNodes[0].textContent=isEditor()&&session?.issuer==='dingtalk'&&session.person?'检查人（钉钉账号）':'检查人（手动填写）';
   $('#note').required=$('#toolResult').value==='issue';$('#note').placeholder=$('#note').required?'异常须填写说明':'可选';
@@ -500,13 +509,13 @@ function changeAction(a){
  renderPageView();renderSearch();updateFields();syncLock();
 }
 function renderToolPanel(i){
- const s=i?ToolInspection.get(state,i.code):null,key=i?i.code+'|'+(s?.revision??'-')+'|'+(s?.quantity??'-'):'';
+ const s=i?inspectionRecord(i):null,key=i?i.code+'|'+(s?.revision??'-')+'|'+(s?.quantity??'-'):'';
  if(key!==toolViewKey){toolViewKey=key;$('#toolConfirmed').checked=false;$('#toolResult').value='pass';$('#toolInterval').value=String(s?.intervalDays||30);$('#toolHistory').replaceChildren();}
- $('#toolInspectIntro').hidden=!!i;$('#showDueTools').textContent=isEditor()?'查看周期待检工具（'+ToolInspection.active(state).length+'）':'验证后查看周期待检工具';$('#dueToolList').hidden=!isEditor()||!toolDueOpen||!!i;
- if(isEditor()&&toolDueOpen&&!i){const rows=ToolInspection.active(state).map(x=>({s:x,i:get(x.code)})).filter(x=>x.i);
-  $('#dueToolList').innerHTML=rows.length?rows.map(({s,i})=>'<button type="button" class="search-result" data-due-tool="'+esc(i.code)+'"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+esc(i.positions.map(p=>p.place).join(' / '))+'</span><span>'+ToolInspection.deadline(s,state.inspectionToday,true)+' <small>截止 '+esc(s.nextDueDate||'未设置')+'</small></span></button>').join(''):'<p class="inspection-empty">'+(state.inspectionAvailable===false?'检查服务暂不可用。':'当前没有周期待检工具。')+'</p>';
+ $('#toolInspectIntro').hidden=!!i;$('#showDueTools').textContent=!isEditor()?'验证后查看周期待检工具':inspectionStateReady()?'查看周期待检工具（'+ToolInspection.active(state).length+'）':'周期检查信息未同步';$('#dueToolList').hidden=!isEditor()||!toolDueOpen||!!i;
+ if(isEditor()&&toolDueOpen&&!i){const rows=(inspectionStateReady()?ToolInspection.active(state):[]).map(x=>({s:x,i:get(x.code)})).filter(x=>x.i);
+  $('#dueToolList').innerHTML=rows.length?rows.map(({s,i})=>'<button type="button" class="search-result" data-due-tool="'+esc(i.code)+'"><strong>'+esc(i.name)+' · '+esc(i.code)+'</strong><span class="subline">'+esc(i.positions.map(p=>p.place).join(' / '))+'</span><span>'+ToolInspection.deadline(s,state.inspectionToday,true)+' <small>截止 '+esc(s.nextDueDate||'未设置')+'</small></span></button>').join(''):'<p class="inspection-empty">'+(!inspectionStateReady()?'周期检查信息未同步，请重新同步云端。':'当前没有周期待检工具。')+'</p>';
  }
- $('#toolInspectSummary').innerHTML=i?(isEditor()?ToolInspection.summary(s,state.inspectionToday):'<p class="tip">请先验证登记身份后查看检查详情。</p>'):'<p class="tip">扫描工具原二维码或查找档案，完成实际检查后再确认。</p>';
+ $('#toolInspectSummary').innerHTML=i?(s?ToolInspection.summary(s,state.inspectionToday):'<p class="tip">'+(isEditor()?'周期检查信息未同步，请重新同步云端。':'请先验证登记身份后查看检查详情。')+'</p>'):'<p class="tip">扫描工具原二维码或查找档案，完成实际检查后再确认。</p>';
  $('#toolInspectConfig').hidden=!s;$('#toolInspectConfirm').hidden=!(s?.enabled&&s.quantity>0);
  const pin=isEditor()&&session?.issuer!=='dingtalk',ding=isEditor()&&session?.issuer==='dingtalk';
  $('#toolInterval').disabled=!pin||saving||!!inspectionPending||!s||!stateFresh;$('#toolSetPolicy').disabled=ding||saving||!!inspectionPending||!s||!stateFresh;
@@ -516,7 +525,7 @@ function renderToolPanel(i){
  $('#toolHistoryBtn').hidden=!(i&&isEditor());
  updateToolConfirmation(s);
 }
-function updateToolConfirmation(s=ToolInspection.get(state,chosen)){
+function updateToolConfirmation(s=inspectionRecord(get(chosen))){
  const issue=$('#toolResult').value==='issue';
  $('#toolConfirmText').textContent=issue?'我已实际发现异常并如实记录，本次不续期。':'我已实际逐件检查本编号全部 '+(s?.quantity||0)+' '+(s?.unit||'件')+'工具'+(s?.away?'（含外借 '+s.away+' '+(s.unit||'件')+'）':'')+'，确认合格。';
  if(action==='inspect'){$('#note').required=issue;$('#note').placeholder=issue?'异常须填写说明':'可选';}
@@ -526,7 +535,7 @@ function makeInspectionRequest(s,actionName,extra){
 }
 function startInspectionPolicy(enabled){
  if(saving||pending||inspectionPending)return;if(!stateFresh)return note('请先重新同步云端台账。',true);
- const s=ToolInspection.get(state,chosen);if(!s)return note('检查状态暂不可用，请刷新。',true);
+ const s=inspectionRecord(get(chosen));if(!s)return note('周期检查信息未同步，请刷新。',true);
  if(!isEditor()) { openUnlock();return; }
  if(session?.issuer==='dingtalk')return note('检查周期须由编辑密码授权设置。',true);
  const days=Number($('#toolInterval').value);if(!Number.isSafeInteger(days)||days<1||days>3650)return note('检查周期须为1–3650天。',true);
@@ -534,7 +543,7 @@ function startInspectionPolicy(enabled){
  inspectionPending=makeInspectionRequest(s,'policy',{enabled,intervalDays:days});sendInspectionPending();
 }
 function beginInspectionCheck(){
- const s=ToolInspection.get(state,chosen);if(!s?.enabled||!s.quantity)return note('请先选择并启用有实际在册数量的工具。',true);
+ const s=inspectionRecord(get(chosen));if(!s?.enabled||!s.quantity)return note('请先选择并启用有实际在册数量的工具。',true);
  if(!$('#toolConfirmed').checked)return note('请实际检查后勾选确认。',true);
  const result=$('#toolResult').value;if(result==='issue'&&!$('#note').value.trim())return note('发现异常须填写说明。',true);
  if(!$('#person').value.trim()&&!(session?.issuer==='dingtalk'&&session.person))return note('请填写实际检查人。',true);
@@ -545,7 +554,7 @@ async function sendInspectionPending(){
  if(!isEditor()) { openUnlock();return; }
  const b=inspectionPending;saving=true;syncLock();renderToolPanel(get(chosen));
  try{const r=await api('/api/inspection',b,auth());inspectionPending=null;$('#toolConfirmed').checked=false;toolViewKey='';$('#note').value='';
-  try{await loadState();if(ToolInspection.get(state,b.code)?.revision!==r.revision)throw Error('检查列表尚未同步');
+  try{await loadState();if(inspectionRecord(get(b.code))?.revision!==r.revision)throw Error('检查列表尚未同步');
    note(({pass:'检查合格已记录，已刷新截止日期。',issue:'异常已记录，未刷新合格时间。',enable:'检查周期已保存。',disable:'检查周期已停用，历史保留。'})[r.result]||'检查操作已同步。');
   }catch(e){markStateStale();note('检查操作已记录；列表刷新失败，请点击重新同步，不要重复检查。','warning');}
  }catch(e){
@@ -703,8 +712,11 @@ function queryBalance(i){
 function queryFilterButton(kind,key,label,n,selected){
  return '<button type="button" class="query-chip" data-query-'+kind+'="'+esc(key)+'" aria-pressed="'+selected+'"><strong>'+esc(label)+'</strong><small>'+n+' 项</small></button>';
 }
+function queryInspectionNotice(){
+ let el=$('#queryInspectionNotice');if(!el){el=document.createElement('p');el.id='queryInspectionNotice';el.className='tip query-inspection-notice';el.setAttribute('role','status');el.hidden=true;$('#queryItems').before(el);}return el;
+}
 function renderInventoryQuery(){
- const r=frontById.get(stockBrowse.rack),q=$('#stockQuery').value.trim(),place=stockBrowse.place,hasScope=!!(q||place),borrowing=isBorrowPicker(),outward=isOutPicker();
+ const notice=queryInspectionNotice(),r=frontById.get(stockBrowse.rack),q=$('#stockQuery').value.trim(),place=stockBrowse.place,hasScope=!!(q||place),borrowing=isBorrowPicker(),outward=isOutPicker();
  $('#inventoryQueryTitle').textContent=borrowing?'选择借取物资':outward?'选择出库物资':'物资查询';$('#queryIntro').textContent=borrowing?'选择货架、点击箱位或洞洞板，按分类挑选可借物资，再点击右侧借取按钮。':outward?'先点选货架中的实际库位，再选择有可用库存的物资出库。工具临时使用请选择借取。':'点选货架正面图中的箱位、洞洞板或层位，查看此处物资及分类。查询不改变库存。';
  $('#outMode').hidden=!outward;$('#outMode').querySelectorAll('[data-out-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.outKind===stockBrowse.outKind)));
  $('#outModeHint').textContent=stockBrowse.outKind==='transfer'?'永久转出其他物资必须填写原因；临时使用请选择借取。':'仅显示采用消耗领用方式的物资，待检或外借数量不可出库。';
@@ -716,7 +728,7 @@ function renderInventoryQuery(){
   $('#queryDiagram').innerHTML=rackSvg(r,stockBrowse);
  }
  $('#queryResults').hidden=!hasScope;$('#queryAllPlaces').hidden=!place;
- if(!hasScope){$('#queryPegboard').hidden=true;$('#queryPegboard').replaceChildren();return;}
+ if(!hasScope){$('#queryPegboard').hidden=true;$('#queryPegboard').replaceChildren();notice.hidden=true;notice.textContent='';return;}
  const rows=queryRows(),cats=[...new Set(rows.map(i=>i.category))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
  const board=place==='R02-L04';
  if(stockBrowse.category&&!cats.includes(stockBrowse.category)&&!(board&&stockBrowse.category==='工具'&&PegboardUI.valid(stockBrowse.group))){stockBrowse.category='';stockBrowse.group='';}
@@ -731,11 +743,13 @@ function renderInventoryQuery(){
  }
  $('#queryCategories').hidden=!rows.length;$('#queryCategories').innerHTML=chips;
  const filtered=rows.filter(i=>(!stockBrowse.category||i.category===stockBrowse.category)&&(!stockBrowse.group||ToolGroups.key(i)===stockBrowse.group));
+ const missing=pageView==='query'&&isEditor()&&filtered.some(i=>ToolInspection.eligible(i)&&!inspectionRecord(i));
+ notice.hidden=!missing;notice.textContent=missing?'周期检查信息暂未同步，请点击刷新。物资可用数量不受此提示影响。':'';
  $('#queryResultTitle').textContent=(place?place+' · 本库位': '全库搜索')+' · '+(state.initialized?filtered.length+' 项':'等待同步');
  $('#queryItems').innerHTML=filtered.length?filtered.map(i=>{
   const [ready,hold,away]=queryBalance(i),group=ToolGroups.key(i),locations=place?'':[...new Set(i.positions.map(p=>modelPlace(p.place)||p.place))].join(' / ');
   if(borrowing||outward)return '<article class="txn-list-row"><div class="txn-row-main"><div class="txn-row-title"><strong>'+esc(i.name)+'</strong><span class="txn-badge">'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div><small>'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+'</small><div class="txn-row-meta"><span>'+(outward?'可出':'可借')+' <b>'+ready+' '+esc(i.unit)+'</b></span><span>待检 '+hold+'</span><span>外借 '+away+'</span></div><small>'+esc(place||locations||'未登记库位')+'</small></div><button type="button" class="primary txn-row-action" data-'+(outward?'out':'borrow')+'-code="'+esc(i.code)+'" '+(ready?'':'disabled')+'>'+(outward?(ready?'出库':'无可出'):(ready?'借取':away>0&&!hold?'已借完':'无可借'))+'</button></article>';
-  return '<article class="query-item"><div class="photo-item-heading">'+MaterialPhotos.thumb(MaterialPhotos.ref(state,i.code),i.name)+'<div><div class="query-item-heading"><strong>'+esc(i.name)+'</strong><span>'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div></div></div><p class="subline">'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+(locations?' · '+esc(locations):'')+'</p><div class="query-item-balances"><span>可用 <b>'+ready+'</b></span><span>待检 <b>'+hold+'</b></span><span>外借 <b>'+away+'</b></span><span>总计 <b>'+(ready+hold+away)+'</b> '+esc(i.unit)+'</span></div>'+(isEditor()&&ToolInspection.eligible(i)?ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true):'')+'<div class="query-photo-actions"><button type="button" class="primary query-photo" data-query-photo="'+esc(i.code)+'">'+MaterialPhotos.actionLabel(MaterialPhotos.ref(state,i.code))+'</button><button type="button" class="browse-return query-replenish" data-query-replenish="'+esc(i.code)+'">补充此物资库存</button></div></article>';
+  return '<article class="query-item"><div class="photo-item-heading">'+MaterialPhotos.thumb(MaterialPhotos.ref(state,i.code),i.name)+'<div><div class="query-item-heading"><strong>'+esc(i.name)+'</strong><span>'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div></div></div><p class="subline">'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+(locations?' · '+esc(locations):'')+'</p><div class="query-item-balances"><span>可用 <b>'+ready+'</b></span><span>待检 <b>'+hold+'</b></span><span>外借 <b>'+away+'</b></span><span>总计 <b>'+(ready+hold+away)+'</b> '+esc(i.unit)+'</span></div>'+inspectionBadge(i)+'<div class="query-photo-actions"><button type="button" class="primary query-photo" data-query-photo="'+esc(i.code)+'">'+MaterialPhotos.actionLabel(MaterialPhotos.ref(state,i.code))+'</button><button type="button" class="browse-return query-replenish" data-query-replenish="'+esc(i.code)+'">补充此物资库存</button></div></article>';
  }).join(''):'<p class="browse-empty">'+(!state.initialized?'云端数据尚未同步，请稍后刷新。':q?(outward?'未找到符合当前出库类型的物资；可切换出库类型或核对编号。':'未找到匹配物资。'):place?(outward?'此库位暂无符合当前出库类型的物资。':stockBrowse.category||stockBrowse.group?'本分类在此库位暂无物资。':'此库位暂无物资。'):'未找到物资。')+'</p>';
 }
 $('#queryRacks').onclick=e=>{const x=e.target.closest('[data-query-rack]');if(x&&frontById.has(x.dataset.queryRack)&&!pickerBusy()){stockBrowse={...emptyBrowse(),rack:x.dataset.queryRack,exactCode:stockBrowse.exactCode||'',outKind:stockBrowse.outKind};renderInventoryQuery();}};

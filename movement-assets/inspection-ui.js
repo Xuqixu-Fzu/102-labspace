@@ -5,12 +5,12 @@
  const eligible=i=>!!i&&!i.archivedAt&&i.category==='工具';
  const get=(state,code)=>state.inspections?.find(x=>x.code===(Object.hasOwn(state.codeAliases||{},code)?state.codeAliases[code]:code))||null;
  const labels={'unconfigured':'未设置检查周期','disabled':'已停用','no-stock':'无在册实物','not-yet':'待首次检查','ok':'未到期','due':'今日到期 · 待检','overdue':'已逾期 · 待检','quantity-changed':'新增实物 · 待检','issue':'异常待处理'};
- const status=s=>!s?'检查状态暂不可用':s.status==='overdue'?'逾期 '+s.overdueDays+' 天':labels[s.status]||'待核对';
+ const status=s=>!s?'周期检查信息未同步':s.status==='overdue'?'逾期 '+s.overdueDays+' 天':labels[s.status]||'待核对';
  const tag=s=>'<span class="inspection-tag'+(s?.pending?' is-pending':'')+'" data-status="'+esc(s?.status||'unavailable')+'">'+esc(status(s))+'</span>';
  const date=t=>t?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(t)):'尚无合格记录';
  // Use server-generated Beijing calendar dates, never the device clock.
  function countdown(s,today){
-  if(!s)return {text:'状态暂不可用',tone:'muted',sub:''};
+  if(!s)return {text:'周期检查信息未同步',tone:'muted',sub:''};
   if(!s.enabled)return {text:s.status==='disabled'?'已停用':'未设置周期',tone:'muted',sub:''};
   if(!/^\d{4}-\d{2}-\d{2}$/.test(today||'')||!/^\d{4}-\d{2}-\d{2}$/.test(s.nextDueDate||''))return {text:'日期待同步',tone:'muted',sub:''};
   const n=(Date.parse(s.nextDueDate+'T00:00:00Z')-Date.parse(today+'T00:00:00Z'))/86400000;
@@ -20,6 +20,7 @@
   return {text,tone:s.pending?(n<0||s.status==='issue'?'overdue':'due'):n<=7?'due':'normal',sub};
  }
  function deadline(s,today,compact=false){
+  if(!s)return ''; // Missing metadata is not an inventory/inspection verdict.
   const c=countdown(s,today),due=s?.enabled?s.nextDueDate:'';
   return '<span class="inspection-deadline" data-tone="'+esc(c.tone)+'"'+(due?' title="北京时间截止 '+esc(due)+'"':'')+'><b>'+esc(c.text)+'</b>'+(c.sub?'<small class="inspection-substate">'+esc(c.sub)+'</small>':'')+(!compact&&due?'<small class="inspection-due-date">截止 '+esc(due)+'</small>':'')+'</span>';
  }

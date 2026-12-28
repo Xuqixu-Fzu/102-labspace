@@ -307,3 +307,5 @@ dialog{max-height:90vh;max-height:90dvh;overscroll-behavior:contain}
 .out-mode-buttons button{min-height:44px;min-width:0;white-space:normal;overflow-wrap:anywhere}
 .out-mode-buttons button[aria-pressed=true]{background:#660874;color:#fff;border-color:#660874}
 .out-mode .tip{margin:7px 0 0}
+
+.query-inspection-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0;min-width:0}.query-inspection-line>small{font-size:12px;color:#66536e;white-space:nowrap}.query-inspection-notice{margin:8px 0;color:#66536e;overflow-wrap:anywhere}
