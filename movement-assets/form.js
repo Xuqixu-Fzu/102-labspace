@@ -192,6 +192,7 @@ function markStateStale(){stateFresh=false;showSyncState(state.initialized?'云�
 const canonicalCode=code=>Object.hasOwn(state.codeAliases||{},code)?state.codeAliases[code]:code;
 const oldCodes=code=>Object.keys(state.codeAliases||{}).filter(old=>state.codeAliases[old]===code);
 const get=code=>state.items.find(x=>x.code===canonicalCode(code)&&!x.archivedAt);
+const isClearedArchive=code=>(state.clearedArchiveCodes||[]).includes(canonicalCode(code));
 const sum=(i,key)=>i.positions.reduce((s,p)=>s+Number(p[key]||0),0);
 function parseCode(raw){
  const str=String(raw||'').trim();if(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(str))return str.toUpperCase();
@@ -653,7 +654,7 @@ function decodeImage(source,w,h){
 }
 function scanActive(epoch){return scanDialog.open&&epoch===scanEpoch;}
 function closeScan(){scanEpoch++;stopCamera();if(scanDialog.open)scanDialog.close();}
-function acceptScan(text,epoch=scanEpoch){if(!scanActive(epoch))return false;const c=parseCode(text);if(!c){$('#scanHint').textContent='不是本实验室有效物资标签，请重新扫描。';return false;}if(!get(c)){$('#scanHint').textContent='台账未找到编号 '+c+'，请核对标签。';return false;}
+function acceptScan(text,epoch=scanEpoch){if(!scanActive(epoch))return false;const c=parseCode(text);if(!c){$('#scanHint').textContent='不是本实验室有效物资标签，请重新扫描。';return false;}if(!get(c)){$('#scanHint').textContent=isClearedArchive(c)?'该编号的归档已清除，不能再登记。':'台账未找到编号 '+c+'，请核对标签。';return false;}
  if(isBrowsePage()){const outKind=stockBrowse.outKind;stockBrowse={...emptyBrowse(),outKind};stockBrowse.exactCode=canonicalCode(c);$('#stockQuery').value=stockBrowse.exactCode;renderInventoryQuery();closeScan();return true;}if(pageView==='return-list')return false;if(!selectItem(c)){ $('#scanHint').textContent='此物资不属于本次操作范围。';return false;}closeScan();note('已识别物资 '+canonicalCode(c)+(canonicalCode(c)!==c?'（原 '+c+'）':'')+'，请核对后提交。');return true;}
 for(const id of ['scan','stockScan'])$('#'+id).onclick=()=>{if(!pickerBusy()&&!scanDialog.open){scanEpoch++;scanDialog.showModal();$('#scanHint').textContent='请选择摄像头扫描，或拍照识别。';}};
 $('#closeScan').onclick=closeScan;scanDialog.addEventListener('close',()=>{if(!scanDialog.open){scanEpoch++;stopCamera();}});
