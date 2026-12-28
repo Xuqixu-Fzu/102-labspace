@@ -173,9 +173,9 @@ footer{flex-wrap:wrap;gap:8px}
 .front-hit{cursor:pointer;outline:none}.front-hit.unavailable{cursor:not-allowed;opacity:.42}
 .front-hit.selected .hit-shape{stroke:#b127bd;stroke-width:22;paint-order:stroke fill;filter:drop-shadow(0 0 7px #660874)}
 .front-hit:not(.unavailable):hover .hit-shape,.front-hit:focus-visible .hit-shape{stroke:#660874;stroke-width:15}
-.front-hit.selected .layer-shape{fill:#e7c4ed}.picker-zoom,.picker-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:6px;margin-top:8px}
-.picker-zoom button,.picker-choices button{min-height:44px;padding:6px;font-size:13px;overflow-wrap:anywhere}
-.picker-zoom button[aria-pressed=true],.picker-choices button[aria-pressed=true]{background:#660874;color:#fff;border-color:#660874}
+.front-hit.selected .layer-shape{fill:#e7c4ed}.picker-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:6px;margin-top:8px}
+.picker-choices button{min-height:44px;padding:6px;font-size:13px;overflow-wrap:anywhere}
+.picker-choices button[aria-pressed=true]{background:#660874;color:#fff;border-color:#660874}
 .picker-choices p{grid-column:1/-1;margin:1px 0;font-weight:650}
 @media(max-width:520px){.place-picker{padding:10px}.picker-racks{gap:7px}.picker-card{padding:9px}.front-svg{max-height:460px}}
 
@@ -300,3 +300,10 @@ dialog{max-height:90vh;max-height:90dvh;overscroll-behavior:contain}
 }
 
 #result.warning,#queryNotice.warning,#returnStatus.warning{padding:10px 12px;border:1px solid #f0d9a9;border-radius:10px;background:#fff5e2;color:#80510b;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.picker-choices[hidden],.out-mode[hidden]{display:none!important}
+.out-mode{border:1px solid #dfcde6;border-radius:10px;padding:9px;margin:8px 0;background:#fcf7fd}
+.out-mode-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.out-mode-buttons button{min-height:44px;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.out-mode-buttons button[aria-pressed=true]{background:#660874;color:#fff;border-color:#660874}
+.out-mode .tip{margin:7px 0 0}
