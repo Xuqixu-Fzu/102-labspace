@@ -55,5 +55,48 @@ window.MaterialPhotos=(()=>{
  }
  const makeJob=(code,version,blob)=>({code,version,request:crypto.randomUUID().replaceAll('-',''),action:blob?'upload':'delete',blob});
  const payload=async job=>({code:job.code,version:job.version,request:job.request,action:job.action,...(job.blob?{jpeg:await jpegBase64(job.blob)}:{})});
- return {ref,thumb,picker,open,compress,payload,makeJob};
+ // A photo-only editor opened directly from a query result. It owns an
+ // immutable material code and a separate idempotent request, never a stock form.
+ let editor=null;
+ const actionLabel=r=>idValid(r?.photoId)?'更换照片':'补拍照片';
+ function edit({code,name,initial,canEdit,requestAccess,send,onSaved,onConflict,onUnauthorized}){
+  if(editor?.open)return;
+  let base=initial,job=null,busy=false;
+  const d=document.createElement('dialog');editor=d;d.className='material-photo-edit-dialog';
+  d.innerHTML='<div class="photo-dialog-header"><h2>物资照片</h2><button type="button" class="photo-edit-close">关闭</button></div><p class="photo-target"><strong></strong><small></small></p><div class="photo-edit-current"></div><div class="photo-edit-picker"></div><p class="photo-status" role="status"></p><div class="photo-action-row"><button class="primary photo-edit-save" type="button">保存照片</button><button class="danger photo-edit-delete" type="button">删除照片</button></div>';
+  d.querySelector('strong').textContent=name;d.querySelector('.photo-target small').textContent=code;
+  document.body.append(d);
+  const status=d.querySelector('.photo-status'),save=d.querySelector('.photo-edit-save'),del=d.querySelector('.photo-edit-delete'),close=d.querySelector('.photo-edit-close'),current=d.querySelector('.photo-edit-current');
+  const pick=picker(d.querySelector('.photo-edit-picker'),{onChange:()=>paint()});
+  function paint(){
+   pick.disable(busy||!!job);save.disabled=busy||pick.busy||(!job&&!pick.blob);
+   save.textContent=job?'核对／重试照片':'保存照片';del.hidden=!idValid(base?.photoId);del.disabled=busy||!!job||pick.busy;close.disabled=busy;
+  }
+  function showCurrent(){current.innerHTML=thumb(base,name,'detail-photo');paint();}
+  function askAccess(){status.textContent='请先验证编辑权限，验证后点击保存或重试照片。';requestAccess();}
+  async function submit(){
+   if(!job||busy)return;
+   if(!canEdit()){askAccess();return;}
+   busy=true;paint();status.textContent='正在同步照片…';
+   let result;
+   try{result=await send(job);}
+   catch(e){
+    const definitive=[400,404,409,413,415].includes(e.status);
+    if(e.status===403){onUnauthorized?.();status.textContent='编辑授权已失效，请重新验证后重试同一照片。';}
+    else if(definitive){job=null;pick.clear();status.textContent=e.message+'。请重新选择照片。';if(e.status===409||e.status===404){try{const fresh=await onConflict?.();if(fresh){base=fresh;showCurrent();}}catch{}}}
+    else status.textContent='暂未确认照片结果；请重试同一照片，勿重复登记库存。'+(e.message?' '+e.message:'');
+    busy=false;paint();return;
+   }
+   job=null;busy=false;d.close();
+   // A confirmed server write remains successful even if the later list refresh fails.
+   try{await onSaved(result);}catch{}
+  }
+  save.onclick=()=>{if(busy||pick.busy)return;if(!canEdit()){askAccess();return;}if(!job&&pick.blob)job=makeJob(code,base.version,pick.blob);submit();};
+  del.onclick=()=>{if(busy||job)return;if(!canEdit()){askAccess();return;}if(!confirm('删除此物资的主照片？库存和二维码不变。'))return;job=makeJob(code,base.version,null);submit();};
+  close.onclick=()=>{if(!busy&&(!job||confirm('照片结果尚未确认，关闭后请先刷新查询核对。确定关闭？')))d.close();};
+  d.addEventListener('cancel',e=>{if(busy||job)e.preventDefault();});
+  d.addEventListener('close',()=>{pick.dispose();d.remove();if(editor===d)editor=null;},{once:true});
+  showCurrent();d.showModal();
+ }
+ return {ref,thumb,picker,open,compress,payload,makeJob,actionLabel,edit};
 })();

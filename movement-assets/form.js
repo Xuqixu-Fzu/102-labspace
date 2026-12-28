@@ -149,7 +149,7 @@ $('#photoOnly').onclick=()=>{if(photoJob||photoBusy||!get(chosen)||!photoPicker.
 $('#photoDelete').onclick=()=>{if(photoJob||photoBusy||!get(chosen))return;if(!isEditor()){requestEditor();return;}if(!confirm('删除该物资的主照片？库存和二维码不变。'))return;photoJob=MaterialPhotos.makeJob(chosen,MaterialPhotos.ref(state,chosen).version,null);runPhotoJob();};
 $('#photoRetry').onclick=()=>runPhotoJob();
 
-const emptyBrowse=()=>({rack:'',zoom:'',place:'',category:'',group:'',exactCode:''});
+const emptyBrowse=()=>({rack:'',place:'',category:'',group:'',exactCode:''});
 let pageView='movement',stockBrowse=emptyBrowse(),borrowScope='',selectedReturn=null,returnPickerExpanded=false,privateReady=false,privateLoading=false,privateEpoch=0;
 const browseMemory={query:{state:emptyBrowse(),q:''},'borrow-picker':{state:emptyBrowse(),q:''}};
 const isBrowsePage=()=>pageView==='query'||pageView==='borrow-picker';
@@ -395,7 +395,7 @@ function chooseExactPlace(place){
  picker.ambiguous='';$('#place').value=place;updateFields(place);
 }
 function rackSvg(r,view=null){
- return RackFrontUI.render(r,{zoom:view?view.zoom:picker.zoom,place:view?view.place:modelPlace($('#place').value),prefix:(view?'query-':'picker-')+r.id,available:view?id=>locSet.has(id):id=>optionsForPhysical(id).length>0});
+ return RackFrontUI.render(r,{zoom:view?'':picker.zoom,place:view?view.place:modelPlace($('#place').value),prefix:(view?'query-':'picker-')+r.id,available:view?id=>locSet.has(id):id=>optionsForPhysical(id).length>0});
 }
 function renderPlacePicker(){
  const elem=$('#place'),current=elem.value,canonical=modelPlace(current);
@@ -695,10 +695,6 @@ function renderInventoryQuery(){
  else{
   $('#queryRackTitle').textContent=(rackById.get(r.id)?.name||r.id)+' · '+r.id+'　'+r.w+'×'+r.h+' mm（正面）';
   $('#queryDiagram').innerHTML=rackSvg(r,stockBrowse);
-  $('#queryZoom').innerHTML='<button type="button" data-query-zoom="" aria-pressed="'+(!stockBrowse.zoom)+'">整架</button>'+r.layers.slice().reverse().map(l=>'<button type="button" data-query-zoom="'+esc(l.id)+'" aria-pressed="'+(stockBrowse.zoom===l.id)+'">'+esc(r.id==='P01'?l.name:l.id.slice(-3))+'</button>').join('');
-  const layer=r.layers.find(l=>l.id===stockBrowse.zoom);
-  // An explicit 44px control remains available for every region in a zoomed layer.
-  $('#queryChoices').innerHTML=layer?[layer.id,...r.boxes.filter(b=>b.layer===layer.id).map(b=>b.id)].map(id=>'<button type="button" data-query-place="'+esc(id)+'" aria-pressed="'+(place===id)+'">'+esc(id===layer.id?(id==='R02-L04'?'洞洞板 / 置物平台':'本层直接存放'):id.slice(-3))+'</button>').join(''):'';
  }
  $('#queryResults').hidden=!hasScope;$('#queryAllPlaces').hidden=!place;
  if(!hasScope){$('#queryPegboard').hidden=true;$('#queryPegboard').replaceChildren();return;}
@@ -720,15 +716,13 @@ function renderInventoryQuery(){
  $('#queryItems').innerHTML=filtered.length?filtered.map(i=>{
   const [ready,hold,away]=queryBalance(i),group=ToolGroups.key(i),locations=place?'':[...new Set(i.positions.map(p=>modelPlace(p.place)||p.place))].join(' / ');
   if(borrowing)return '<article class="txn-list-row"><div class="txn-row-main"><div class="txn-row-title"><strong>'+esc(i.name)+'</strong><span class="txn-badge">'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div><small>'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+'</small><div class="txn-row-meta"><span>可借 <b>'+ready+' '+esc(i.unit)+'</b></span><span>待检 '+hold+'</span><span>外借 '+away+'</span></div><small>'+esc(place||locations||'未登记库位')+'</small></div><button type="button" class="primary txn-row-action" data-borrow-code="'+esc(i.code)+'" '+(ready?'':'disabled')+'>'+(ready?'借取':away>0&&!hold?'已借完':'无可借')+'</button></article>';
-  return '<article class="query-item"><div class="photo-item-heading">'+MaterialPhotos.thumb(MaterialPhotos.ref(state,i.code),i.name)+'<div><div class="query-item-heading"><strong>'+esc(i.name)+'</strong><span>'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div></div></div><p class="subline">'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+(locations?' · '+esc(locations):'')+'</p><div class="query-item-balances"><span>可用 <b>'+ready+'</b></span><span>待检 <b>'+hold+'</b></span><span>外借 <b>'+away+'</b></span><span>总计 <b>'+(ready+hold+away)+'</b> '+esc(i.unit)+'</span></div>'+(ToolInspection.eligible(i)?ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true):'')+'<button type="button" class="browse-return query-replenish" data-query-replenish="'+esc(i.code)+'">补充此物资库存</button></article>';
+  return '<article class="query-item"><div class="photo-item-heading">'+MaterialPhotos.thumb(MaterialPhotos.ref(state,i.code),i.name)+'<div><div class="query-item-heading"><strong>'+esc(i.name)+'</strong><span>'+esc(i.category)+(group?' / '+esc(ToolGroups.label(group)):'')+'</span></div></div></div><p class="subline">'+esc(i.code)+' · '+esc(i.spec||'无规格')+' · '+esc(i.mode)+(locations?' · '+esc(locations):'')+'</p><div class="query-item-balances"><span>可用 <b>'+ready+'</b></span><span>待检 <b>'+hold+'</b></span><span>外借 <b>'+away+'</b></span><span>总计 <b>'+(ready+hold+away)+'</b> '+esc(i.unit)+'</span></div>'+(ToolInspection.eligible(i)?ToolInspection.deadline(ToolInspection.get(state,i.code),state.inspectionToday,true):'')+'<div class="query-photo-actions"><button type="button" class="primary query-photo" data-query-photo="'+esc(i.code)+'">'+MaterialPhotos.actionLabel(MaterialPhotos.ref(state,i.code))+'</button><button type="button" class="browse-return query-replenish" data-query-replenish="'+esc(i.code)+'">补充此物资库存</button></div></article>';
  }).join(''):'<p class="browse-empty">'+(!state.initialized?'云端数据尚未同步，请稍后刷新。':q?'未找到匹配物资。':place?(stockBrowse.category||stockBrowse.group?'本分类在此库位暂无物资。':'此库位暂无物资。'):'未找到物资。')+'</p>';
 }
 $('#queryRacks').onclick=e=>{const x=e.target.closest('[data-query-rack]');if(x&&frontById.has(x.dataset.queryRack)&&!pickerBusy()){stockBrowse={...emptyBrowse(),rack:x.dataset.queryRack,exactCode:stockBrowse.exactCode||''};renderInventoryQuery();}};
 $('#queryRackBack').onclick=()=>{if(!pickerBusy()){stockBrowse={...emptyBrowse(),exactCode:stockBrowse.exactCode||''};renderInventoryQuery();}};
 $('#queryDiagram').onclick=e=>{const x=e.target.closest('[data-pick-place]');if(x)queryPhysical(x.dataset.pickPlace);};
 $('#queryDiagram').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){const x=e.target.closest('[data-pick-place]');if(x){e.preventDefault();queryPhysical(x.dataset.pickPlace);}}};
-$('#queryChoices').onclick=e=>{const x=e.target.closest('[data-query-place]');if(x)queryPhysical(x.dataset.queryPlace);};
-$('#queryZoom').onclick=e=>{const x=e.target.closest('[data-query-zoom]');if(x&&!pickerBusy()){stockBrowse.zoom=x.dataset.queryZoom;renderInventoryQuery();}};
 $('#queryAllPlaces').onclick=()=>{stockBrowse.place='';stockBrowse.category='';stockBrowse.group='';renderInventoryQuery();};
 function selectQueryBoardGroup(id){
  if(stockBrowse.place!=='R02-L04'||!(id===''||PegboardUI.valid(id)))return;
@@ -745,4 +739,15 @@ $('#queryCategories').onclick=e=>{
 $('#stockQuery').oninput=()=>{stockBrowse.exactCode='';stockBrowse.category='';stockBrowse.group='';renderInventoryQuery();};
 $('#stockQueryClear').onclick=()=>{$('#stockQuery').value='';stockBrowse.exactCode='';stockBrowse.category='';stockBrowse.group='';renderInventoryQuery();};
 $('#queryRefresh').onclick=async()=>{const b=$('#queryRefresh');if(b.disabled)return;b.disabled=true;$('#queryNotice').textContent='正在同步…';try{await loadState();$('#queryNotice').textContent='已同步最新物资。';}catch(e){$('#queryNotice').textContent=e.message;}finally{b.disabled=false;}};
-$('#queryItems').onclick=e=>{if(pickerBusy())return;const borrow=e.target.closest('[data-borrow-code]');if(borrow&&isBorrowPicker()&&!borrow.disabled){openBorrowForm(borrow.dataset.borrowCode,stockBrowse.place);return;}const b=e.target.closest('[data-query-replenish]');if(!b||isBorrowPicker())return;const i=get(b.dataset.queryReplenish),place=stockBrowse.place;if(!i)return;changeAction('in');if(selectItem(i.code,place))note('已选择原编号，请核对库位及数量后确认入库。');};
+$('#queryItems').onclick=e=>{if(pickerBusy())return;const borrow=e.target.closest('[data-borrow-code]');if(borrow&&isBorrowPicker()&&!borrow.disabled){openBorrowForm(borrow.dataset.borrowCode,stockBrowse.place);return;}const photo=e.target.closest('[data-query-photo]');if(photo&&!isBorrowPicker()){openQueryPhoto(photo.dataset.queryPhoto);return;}const b=e.target.closest('[data-query-replenish]');if(!b||isBorrowPicker())return;const i=get(b.dataset.queryReplenish),place=stockBrowse.place;if(!i)return;changeAction('in');if(selectItem(i.code,place))note('已选择原编号，请核对库位及数量后确认入库。');};
+
+function openQueryPhoto(code){
+ const i=get(code);if(!i||pageView!=='query'||pickerBusy())return;
+ MaterialPhotos.edit({code:i.code,name:i.name,initial:MaterialPhotos.ref(state,i.code),canEdit:isEditor,
+  requestAccess:()=>{if(typeof requestEditor==='function')requestEditor();else openUnlock();},
+  send:async job=>api('/api/photo',await MaterialPhotos.payload(job),auth()),
+  onUnauthorized:()=>clearSession(),
+  onConflict:async()=>{await loadState();return get(i.code)?MaterialPhotos.ref(state,canonicalCode(i.code)):null;},
+  onSaved:async r=>{state.photoRefs={...(state.photoRefs||{}),[r.code]:r.photo};renderInventoryQuery();note(r.photo?.photoId?'照片已保存，库存未修改。':'照片已删除，库存未修改。');try{await loadState();}catch{}}
+ });
+}
