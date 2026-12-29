@@ -3820,20 +3820,50 @@ function drawStorageWallFixtures(){
 
 /* LABSPACE_WINDOW_START */
 const ROOM_WALL_WHITE="#f6f7f7",ROOM_CEILING_WHITE="#ffffff",ROOM_FLOOR_BLUE="#b6d3e6";
-const WINDOW_FRAME="#a7b8c2",WINDOW_GLAZING="#f8fcff";
+const WINDOW_FRAME="#68757b",WINDOW_GLAZING="#f8fcff";
 function pumpWindowPlan(d,h){
-  // Doorway is -X; its opposite wall is +X, spanning the entire room depth (Z).
-  // The 80% target is clear glass, NOT rough opening including aluminum frame.
-  const cols=Math.max(3,Math.min(8,Math.round(d/1.6))),rows=2;
-  const side=Math.min(.12,d*.025),outer=Math.min(.055,d*.025,h*.025),mull=Math.min(.045,d*.02,h*.025),transom=Math.min(.055,h*.034);
-  const openW=d-2*side,clearW=openW-2*outer-(cols-1)*mull;
-  const target=.80*d*h,clearH=Math.min(h-2*outer-transom-h*.04,target/clearW);
-  const openH=clearH+2*outer+transom,bottom=(h-openH)*.68,top=h-bottom-openH;
-  const cw=clearW/cols,ch=clearH/rows,panes=[];
-  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
-    panes.push({z:-openW/2+outer+cw/2+col*(cw+mull),y:bottom+outer+ch/2+row*(ch+transom),w:cw,h:ch});
+  // Photo-led inverted-U opening on the +X wall. Dimensions are visual proportions, not a site survey.
+  // The top band connects two narrow descending wings; the central wall and the sill below remain opaque.
+  const E=d*.463,C=d*.293,leg=E-C,headerLow=h*.728,headerHigh=h*.927,wingLow=h*.27;
+  const smallZ=d*.030,smallW=d*.070,smallLow=h*.292,smallHigh=h*.447;
+  const A=smallZ-smallW/2,B=smallZ+smallW/2;
+  const outer=Math.min(.055,d*.008,h*.015),inner=Math.min(.043,d*.006,h*.012),seam=outer*.60;
+  const walls=[],frames=[],panes=[],openings=[];
+  const pushRect=(list,z0,z1,y0,y1,group)=>{
+    if(z1-z0<=1e-8||y1-y0<=1e-8)return;
+    list.push({z:(z0+z1)/2,y:(y0+y1)/2,w:z1-z0,h:y1-y0,group});
+  };
+  function wall(z0,z1,y0,y1,g="wall"){pushRect(walls,z0,z1,y0,y1,g);}
+  function grid(group,xs,ys,bottom=outer,top=outer){
+    const zl=xs[0],zr=xs[xs.length-1],yl=ys[0],yr=ys[ys.length-1];
+    pushRect(openings,zl,zr,yl,yr,group);
+    const x0=i=>xs[i]+(i===0?outer:inner/2),x1=i=>xs[i+1]-(i+1===xs.length-1?outer:inner/2);
+    const y0=i=>ys[i]+(i===0?bottom:inner/2),y1=i=>ys[i+1]-(i+1===ys.length-1?top:inner/2);
+    // Full-width horizontal rails; vertical sections fit between them, so no overlapping coplanar boxes.
+    pushRect(frames,zl,zr,yl,yl+bottom,group);
+    pushRect(frames,zl,zr,yr-top,yr,group);
+    for(let r=1;r<ys.length-1;r++)pushRect(frames,zl,zr,ys[r]-inner/2,ys[r]+inner/2,group);
+    for(let r=0;r<ys.length-1;r++){
+      pushRect(frames,zl,zl+outer,y0(r),y1(r),group);
+      pushRect(frames,zr-outer,zr,y0(r),y1(r),group);
+      for(let c=1;c<xs.length-1;c++)pushRect(frames,xs[c]-inner/2,xs[c]+inner/2,y0(r),y1(r),group);
+      for(let c=0;c<xs.length-1;c++)pushRect(panes,x0(c),x1(c),y0(r),y1(r),group);
+    }
   }
-  return {cols,rows,side,outer,mull,transom,openW,openH,bottom,top,cw,ch,panes,wallArea:d*h,glassArea:clearW*clearH};
+  wall(-d/2,-E,0,h,"left-jamb");wall(E,d/2,0,h,"right-jamb");
+  wall(-E,E,headerHigh,h,"lintel");wall(-E,E,0,wingLow,"sill");
+  // Split the opaque central span around the one small independent, double-leaf window.
+  wall(-C,A,wingLow,headerLow,"centre-left");wall(B,C,wingLow,headerLow,"centre-right");
+  wall(A,B,wingLow,smallLow,"centre-below-small");wall(A,B,smallHigh,headerLow,"centre-above-small");
+  const xs=[-E,-E+leg/2,-C];for(let k=1;k<=6;k++)xs.push(-C+2*C*k/6);xs.push(C+leg/2,E);
+  grid("header",xs,[headerLow,headerHigh],seam,outer);
+  const ys=[wingLow,(wingLow+headerLow)/2,headerLow];
+  grid("left-wing",[-E,-E+leg/2,-C],ys,outer,seam);
+  grid("right-wing",[C,C+leg/2,E],ys,outer,seam);
+  grid("small",[A,smallZ,B],[smallLow,smallHigh]);
+  const area=arr=>arr.reduce((sum,r)=>sum+r.w*r.h,0);
+  return {walls,frames,panes,openings,wallArea:d*h,glassArea:area(panes),frameArea:area(frames),solidArea:area(walls),
+    headerLow,headerHigh,wingLow,centralHalf:C,smallZ,smallW,smallLow,smallHigh};
 }
 function pumpWindowVisible(){
   // Retain the original near-wall cutaway in overhead/side views; walk mode always has a complete envelope.
@@ -3927,24 +3957,52 @@ function windowGlassSheen(){
     g.fillStyle=sheen;g.fillRect(0,0,w,h);
   });
 }
-function drawPumpWindowWall(){
-  const p=pumpWindowPlan(room.d,room.h),x=room.w/2,h=room.h;
-  drawFirstPersonOutdoors();
-  for(const z of [-(room.d-p.side)/2,(room.d-p.side)/2])drawRoomBox(x,h/2,z,.14,h,p.side,ROOM_WALL_WHITE);
-  drawRoomBox(x,p.bottom/2,0,.14,p.bottom,p.openW,ROOM_WALL_WHITE);
-  drawRoomBox(x,h-p.top/2,0,.14,p.top,p.openW,ROOM_WALL_WHITE);
-  const frameDepth=.12;
-  for(const z of [-(p.openW-p.outer)/2,(p.openW-p.outer)/2])
-    drawRoomBox(x,p.bottom+p.openH/2,z,frameDepth,p.openH,p.outer,WINDOW_FRAME);
-  for(const y of [p.bottom+p.outer/2,p.bottom+p.openH-p.outer/2])
-    drawRoomBox(x,y,0,frameDepth,p.outer,p.openW-2*p.outer,WINDOW_FRAME);
-  drawRoomBox(x,p.bottom+p.outer+p.ch+p.transom/2,0,.116,p.transom,p.openW-2*p.outer,WINDOW_FRAME);
-  // Vertical segments terminate at the transom so the coplanar frame faces never overlap.
-  for(let row=0;row<p.rows;row++)for(let col=0;col<p.cols-1;col++){
-    const y=p.bottom+p.outer+p.ch/2+row*(p.ch+p.transom);
-    const z=-p.openW/2+p.outer+(col+1)*p.cw+(col+.5)*p.mull;
-    drawRoomBox(x,y,z,.116,p.ch,p.mull,WINDOW_FRAME);
+function wallElectricalWarning(){
+  return decorCanvas("wall-electrical-symbol",128,128,(g,w,h)=>{
+    g.clearRect(0,0,w,h);g.fillStyle="#e6bf43";g.strokeStyle="#30302a";g.lineWidth=5;
+    g.beginPath();g.moveTo(64,11);g.lineTo(116,111);g.lineTo(12,111);g.closePath();g.fill();g.stroke();
+    g.fillStyle="#3b362b";g.beginPath();g.moveTo(64,34);g.lineTo(45,75);g.lineTo(60,75);g.lineTo(53,95);g.lineTo(82,59);g.lineTo(66,59);g.closePath();g.fill();
+  });
+}
+function drawPumpWallElectrical(){
+  // Three shallow, fixed electrical enclosures seen to the left of the existing XL-21 floor cabinet.
+  // Photo-based exterior detail only; no stock address, device duplication or invented electrical wiring.
+  const wallX=room.w/2-.07,sx=room.d/9.6,sy=room.h/4.2;
+  const box=(x,y,z,w,h,d,c)=>drawMesh(cube,modelMatrix(x,y*sy,z*sx,w,h*sy,d*sx),c,false,"room-electrical-fixture");
+  const body=(z,y,w,h,depth,color,trim)=>{
+    const cx=wallX-depth*.34,front=wallX-depth*.84;
+    box(cx,y,z,depth,h,w,trim);
+    box(front-.005,y,z,.018,h*.93,w*.92,color);
+    return front-.014;
+  };
+  const left=-2.37,mid=-1.93,right=-1.48,center=1.51;
+  const leftFace=body(left,center+.055,.33,.45,.113,"#aeb3ad","#808983");
+  // Door seam, compact steel latch, generic electrical hazard mark.
+  box(leftFace-.003,center+.055,left+.144,.006,.405,.011,"#777f7b");
+  box(leftFace-.012,center+.03,left+.097,.017,.089,.027,"#596260");
+  drawDecorSurface(wallElectricalWarning(),leftFace-.007,(center+.13)*sy,(left-.067)*sx,.100*sx,.100*sy,-Math.PI/2,true,"wall-electrical-face");
+  const midFace=body(mid,center+.005,.21,.36,.073,"#b6bbb6","#919990");
+  box(midFace-.009,center-.015,mid+.066,.015,.065,.018,"#676d68");
+  const greenFace=body(right,center,.40,.32,.065,"#f2f3f0","#d1d7d4");
+  // White outer frame, dark green tinted inspection cover; brief unlabelled switch silhouettes.
+  box(greenFace-.003,center+.026,right,.009,.207,.337,"#234a43");
+  box(greenFace-.009,center+.028,right,.011,.183,.311,"#426e5d");
+  for(let k=0;k<6;k++)box(greenFace-.014,center+.008,right+(-.112+k*.045),.009,.077,.027,"#79a08a");
+  box(greenFace-.020,center+.089,right,.003,.019,.278,"#a7beb1");
+  box(greenFace-.014,center-.113,right,.016,.031,.085,"#daddd7");
+  box(greenFace-.012,center-.090,right-.103,.009,.012,.071,"#65716a");
+  // Exterior conduit outlines follow the photographed wall route; kept against the finished surface.
+  for(const [z,from,shade] of [[left,center-.17,"#b4b8b1"],[mid,center-.18,"#858b84"],[right,center-.16,"#69706a"]]){
+    box(wallX-.022,(from+.31)/2,z,.025,from-.31,.020,shade);
   }
+  box(wallX-.021,.31,(left+right)/2,.024,.022,right-left+.020,"#a8aea6");
+}
+function drawPumpWindowWall(){
+  const p=pumpWindowPlan(room.d,room.h),x=room.w/2;
+  drawFirstPersonOutdoors();
+  for(const r of p.walls)drawRoomBox(x,r.y,r.z,.14,r.h,r.w,ROOM_WALL_WHITE);
+  for(const r of p.frames)drawRoomBox(x,r.y,r.z,.116,r.h,r.w,WINDOW_FRAME);
+  drawPumpWallElectrical();
 }
 function drawPumpWindowGlazing(){
   if(!pumpWindowVisible())return;

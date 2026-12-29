@@ -151,14 +151,21 @@ approvedLightingCore=approvedLightingCore.replace(/function drawWalkAvatar\(\)\{
 // all existing unrelated renderer/geometry guards.
 const envelopeStart=approvedLightingCore.indexOf("/* LABSPACE_WINDOW_START */"),envelopeEnd=approvedLightingCore.indexOf("function drawLines(",envelopeStart);
 const newEnvelope=approvedLightingCore.slice(envelopeStart,envelopeEnd);
-if(envelopeStart<0||digest(newEnvelope)!=="e25b813ddd1a4643d4bf5462d2fe639934b90acd41cbd161c8ae04f60d6687c0")throw Error("Approved window wall differs.");
+if(envelopeStart<0||digest(newEnvelope)!=="57c4e447a6fbf6df719d53a2efba9b623c269543db4adc14a0b00c1a45aa76ff")throw Error("Approved window wall differs.");
 const planStart=newEnvelope.indexOf("function pumpWindowPlan("),planEnd=newEnvelope.indexOf("function pumpWindowVisible(",planStart);
 const windowPlan=runInNewContext(newEnvelope.slice(planStart,planEnd)+"\npumpWindowPlan("+layout.room.d+","+layout.room.h+")");
-if(windowPlan.panes.length!==12||Math.abs(windowPlan.wallArea-40.32)>1e-9||Math.abs(windowPlan.glassArea-32.256)>1e-9||
-   Math.abs(windowPlan.panes.reduce((a,p)=>a+p.w*p.h,0)-windowPlan.glassArea)>1e-9||
-   windowPlan.panes.some(p=>Math.abs(p.z)+p.w/2>windowPlan.openW/2||p.y-p.h/2<windowPlan.bottom||p.y+p.h/2>windowPlan.bottom+windowPlan.openH))
- throw Error("Invalid window geometry: "+JSON.stringify(windowPlan));
-console.log("Clear +X window area "+windowPlan.glassArea.toFixed(3)+"/"+windowPlan.wallArea.toFixed(3)+" m², "+windowPlan.panes.length+" panes.");
+// A complete, non-overlapping architectural partition, retaining the independent small opening.
+const windowPieces=[...windowPlan.walls,...windowPlan.frames,...windowPlan.panes],eps=1e-8;
+const area=rects=>rects.reduce((a,p)=>a+p.w*p.h,0);
+const counts=Object.fromEntries(["header","left-wing","right-wing","small"].map(g=>[g,windowPlan.panes.filter(p=>p.group===g).length]));
+if(windowPlan.panes.length!==20||JSON.stringify(counts)!==JSON.stringify({header:10,"left-wing":4,"right-wing":4,small:2})||
+   Math.abs(windowPlan.wallArea-40.32)>eps||Math.abs(windowPlan.glassArea-11.85927608)>eps||
+   Math.abs(area(windowPieces)-windowPlan.wallArea)>eps||windowPlan.solidArea<windowPlan.wallArea*.60||
+   windowPieces.some(p=>p.w<=0||p.h<=0||Math.abs(p.z)+p.w/2>layout.room.d/2+eps||p.y-p.h/2< -eps||p.y+p.h/2>layout.room.h+eps)||
+   windowPieces.some((p,i)=>windowPieces.slice(i+1).some(q=>Math.min(p.z+p.w/2,q.z+q.w/2)-Math.max(p.z-p.w/2,q.z-q.w/2)>eps&&Math.min(p.y+p.h/2,q.y+q.h/2)-Math.max(p.y-p.h/2,q.y-q.h/2)>eps))||
+   windowPlan.panes.some(p=>p.group!=="small"&&p.y+p.h/2<windowPlan.headerLow-eps&&Math.abs(p.z)-p.w/2<windowPlan.centralHalf-eps))
+ throw Error("Invalid photo-led inverted-U wall geometry");
+console.log("Inverted-U rear wall: clear glass "+windowPlan.glassArea.toFixed(3)+"/"+windowPlan.wallArea.toFixed(3)+" m2 (photo-estimated), "+windowPlan.panes.length+" panes, non-overlapping opaque wall partition.");
 // Render-only landscape is strictly gated by the actual walkthrough view. Exercise the
 // production function with render-call spies; geometry and collision checks above remain exact.
 const landscapeSource=newEnvelope.slice(newEnvelope.indexOf("function drawFirstPersonOutdoors("),newEnvelope.indexOf("function windowGlassSheen("));
