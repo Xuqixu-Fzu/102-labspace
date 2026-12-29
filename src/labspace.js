@@ -92,15 +92,20 @@ let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};
 // First-person walkthrough state is isolated from the editor orbit camera.
 const WALK_BODY_HEIGHT=1.70;
 const WALK_EYE_HEIGHT=1.56;
+const WALK_CROUCH_HEIGHT=1.20;
+const WALK_CROUCH_SPEED=.60;
+const WALK_POSTURE_RATE=2.5;
 const WALK_JUMP_SPEED=2.4;
 const WALK_GRAVITY=9.81;
 const WALK_LOOK_SENSITIVITY=.0022;
 const WALK_COLLISION_RADIUS=.21;
 const WALK_MOVE_SPEED=2.25;
 let walkMode=false;
-let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0};
+let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT};
 let walkVerticalSpeed=0;
 let walkJumpHeld=false;
+const walkCrouchKeys=new Set();
+let walkCrouchBlocked=false;
 // Only a confirmed native lock (or explicit drag mode) may control a walkthrough.
 let walkInputMode="paused",walkLockReason="",walkLockRequest=0,walkLockTimer=0;
 let walkLockGuardUntil=0,walkDiscardFirst=false,walkLookX=0,walkLookY=0;
@@ -482,7 +487,7 @@ window.__LABSPACE_USE_ENGINEERING__=reason=>{
 function walkCameraPose(){
   const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
   const direction=[Math.cos(walkCamera.yaw)*cp,sp,Math.sin(walkCamera.yaw)*cp];
-  const position=[walkCamera.x,WALK_EYE_HEIGHT+(walkCamera.footY||0),walkCamera.z];
+  const position=[walkCamera.x,walkEyeHeight()+(walkCamera.footY||0),walkCamera.z];
   return {position,target:position.map((v,i)=>v+direction[i]),fov:75,near:.045,far:120};
 }
 function getThreeCameraState(){
@@ -821,9 +826,9 @@ function getWalkObjectCollision(o){
     walkCollisionCache.set(o,result);
   return result;
 }
-function walkPointBlocked(x,z,bodyTop=WALK_BODY_HEIGHT+(walkCamera.footY||0)){
+function walkPointBlocked(x,z,bodyTop=walkBodyHeight()+(walkCamera.footY||0)){
   const radius=WALK_COLLISION_RADIUS;
-  // Jumping does not unlock ground-level obstacles: sweep the standing body plus its raised head.
+  // Feet remain on the ground collision floor even when jumping. Crouching only reduces the head height.
   if(bodyTop>room.h-.015)return true;
   const wallInset=.07+radius;
   if(x<-room.w/2+wallInset||x>room.w/2-wallInset||
@@ -850,6 +855,27 @@ function walkPointBlocked(x,z,bodyTop=WALK_BODY_HEIGHT+(walkCamera.footY||0)){
   }
   return false;
 }
+function walkBodyHeight(){
+  return Math.max(WALK_CROUCH_HEIGHT,Math.min(WALK_BODY_HEIGHT,walkCamera.bodyHeight??WALK_BODY_HEIGHT));
+}
+function walkEyeHeight(){return WALK_EYE_HEIGHT-(WALK_BODY_HEIGHT-walkBodyHeight());}
+function walkIsCrouching(){return walkBodyHeight()<WALK_BODY_HEIGHT-.0001;}
+function updateWalkCrouch(dt){
+  // Keep a single physical posture throughout the jump, including its landing.
+  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0)return;
+  const height=walkBodyHeight(),held=walkCrouchKeys.size>0;
+  walkCrouchBlocked=!held&&height<WALK_BODY_HEIGHT-.0001&&walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT);
+  const target=held||walkCrouchBlocked?WALK_CROUCH_HEIGHT:WALK_BODY_HEIGHT;
+  const step=Math.min(Math.abs(target-height),WALK_POSTURE_RATE*dt);
+  walkCamera.bodyHeight=Math.abs(target-height)<=step+1e-8?target:height+Math.sign(target-height)*step;
+}
+function updateWalkPostureUI(){
+  if(!walkMode)return;
+  const label=$("#walkEyeState"),height=walkEyeHeight().toFixed(2);
+  const posture=walkIsCrouching()?"下蹲":"站立";
+  const text="人体高度 1.70 m · "+posture+"视点 "+height+" m"+(walkCrouchBlocked?" · 上方空间不足":"");
+  if(label.textContent!==text)label.textContent=text;
+}
 function moveWalkCamera(dx,dz){
   const distance=Math.hypot(dx,dz);
   const steps=Math.max(1,Math.ceil(distance/.075));
@@ -869,7 +895,7 @@ function resetWalkJump(){walkCamera.footY=0;walkVerticalSpeed=0;}
 function requestWalkJump(){
   if(walkJumpHeld)return;
   walkJumpHeld=true;
-  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0)return;
+  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0||walkCrouchKeys.size||walkIsCrouching())return;
   if(walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+.02))return;
   walkVerticalSpeed=WALK_JUMP_SPEED;
 }
@@ -901,14 +927,16 @@ function updateWalkMovement(now){
   flushWalkLook();
   if(!walkInputActive())return;
   updateWalkJump(dt);
+  updateWalkCrouch(dt);updateWalkPostureUI();
   if(!walkKeys.size)return;
   const forward=(walkKeys.has("w")||walkKeys.has("arrowup")?1:0)-(walkKeys.has("s")||walkKeys.has("arrowdown")?1:0);
   const right=(walkKeys.has("d")||walkKeys.has("arrowright")?1:0)-(walkKeys.has("a")||walkKeys.has("arrowleft")?1:0);
   if(!forward&&!right)return;
   const len=Math.hypot(forward,right)||1;
   const f=forward/len,r=right/len,yaw=walkCamera.yaw;
-  const dx=(f*Math.cos(yaw)-r*Math.sin(yaw))*WALK_MOVE_SPEED*(walkKeys.has("shift")?1.55:1)*dt;
-  const dz=(f*Math.sin(yaw)+r*Math.cos(yaw))*WALK_MOVE_SPEED*(walkKeys.has("shift")?1.55:1)*dt;
+  const factor=walkIsCrouching()?WALK_CROUCH_SPEED:walkKeys.has("shift")?1.55:1;
+  const dx=(f*Math.cos(yaw)-r*Math.sin(yaw))*WALK_MOVE_SPEED*factor*dt;
+  const dz=(f*Math.sin(yaw)+r*Math.cos(yaw))*WALK_MOVE_SPEED*factor*dt;
   moveWalkCamera(dx,dz);
 }
 function updateWalkLook(dx,dy){
@@ -941,10 +969,25 @@ function clearWalkDrag(){
   if(id!==undefined&&canvas.hasPointerCapture?.(id))try{canvas.releasePointerCapture(id);}catch{}
 }
 function clearWalkInput(ground=false){
-  walkKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
+  walkKeys.clear();walkCrouchKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
   if(ground){resetWalkJump();walkLastFrame=0;}
 }
-function walkControlTarget(e){return !e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
+function walkPlainTarget(e){return !e.isComposing&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
+function walkCrouchKey(e){
+  if(e.code==="ControlLeft"||e.code==="ControlRight")return e.code;
+  if(e.key==="Control")return "Control";
+  if((e.code==="KeyC"||e.key.toLowerCase()==="c")&&!e.ctrlKey)return "KeyC";
+  return null;
+}
+function handleWalkCrouchKey(e){
+  if(!walkInputActive()||!walkPlainTarget(e))return false;
+  const key=walkCrouchKey(e);if(!key)return false;
+  walkCrouchKeys.add(key);
+  // Ctrl by itself must not cancel native browser Ctrl shortcuts (including Ctrl+F5).
+  // C is a separate hold-to-crouch key, e.g. when combining with WASD.
+  if(key==="KeyC")e.preventDefault();
+  return true;
+}
 function walkInputActive(){
   return walkMode&&((walkInputMode==="locked"&&document.pointerLockElement===canvas)||walkInputMode==="drag");
 }
@@ -962,7 +1005,7 @@ function updateWalkLockUI(){
   $("#walkCaptureBtn").hidden=!dragging;
   $("#walkMouseState").textContent=locked?"鼠标已锁定":dragging?"兼容拖动模式":pending?"等待浏览器锁定":"鼠标未锁定 · 漫游暂停";
   $("#walkLockReason").textContent=walkLockReason||"点击下方按钮恢复漫游，鼠标将隐藏并显示固定中心准星。";
-  $("#walkMouseHelp").textContent=locked?"ESC 解锁鼠标并暂停漫游。再次点击即可继续。":dragging?"按住左键或触摸拖动；松开、离开画面立即停止转动。":"点击锁定鼠标后使用 WASD 行走，空格跳跃。";
+  $("#walkMouseHelp").textContent=locked?"Ctrl 按住下蹲，松开起身；可配方向键蹲走，C 可配 WASD。ESC 解锁并暂停。":dragging?"按住左键或触摸拖动；Ctrl 或 C 按住下蹲，松开起身。":"点击锁定鼠标后使用 WASD 行走，空格跳跃。";
 }
 function pauseWalkInput(reason,release=true){
   ++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);
@@ -1010,14 +1053,14 @@ function startWalkthrough(e){
   const doorZ=doorCenters[Math.max(0,Math.min(1,doorIndex))];
   walkReturnCamera={...camera,target:[...camera.target]};
   walkCollisionCache=new WeakMap();
-  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0};
+  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT};walkCrouchBlocked=false;
   clearWalkInput(true);clearWalkLockTimer();walkInputMode="paused";walkLockReason="";
   if(pumpEditState)exitPumpEditMode();
   walkMode=true;
   $(".app").classList.add("walk-mode");
   $("#walkIntro").hidden=true;
   $("#walkHud").hidden=false;
-  updateWalkLockUI();
+  updateWalkPostureUI();updateWalkLockUI();
   // Coarse touch devices have no persistent mouse cursor to capture.
   if(e?.pointerType==="touch"||(matchMedia("(pointer: coarse)").matches&&!matchMedia("(any-pointer: fine)").matches))enableWalkDrag();
   else requestWalkPointerLock(e);
@@ -4693,7 +4736,11 @@ document.addEventListener("keydown",e=>{
       pauseWalkInput("鼠标已解锁。点击重新锁定后继续漫游。");
       return;
     }
-    if(!walkControlTarget(e)||!walkInputActive())return;
+    if(handleWalkCrouchKey(e))return;
+    if(!walkInputActive()||!walkPlainTarget(e))return;
+    // Ctrl+W/S/D/A and Ctrl+F5 are browser shortcuts. Arrow keys work while Ctrl
+    // is physically held; C can be held with WASD without a browser shortcut.
+    if(e.ctrlKey&&!(key.startsWith("arrow")&&[...walkCrouchKeys].some(k=>k.startsWith("Control"))))return;
     if(e.code==="Space"||key===" "){
       e.preventDefault();if(!e.repeat)requestWalkJump();return;
     }
@@ -4716,7 +4763,13 @@ document.addEventListener("keydown",e=>{
   }
   if(e.key==="Escape"&&pumpEditState)exitPumpEditMode();
 });
-document.addEventListener("keyup",e=>{walkKeys.delete(e.key.toLowerCase());if(e.code==="Space"||e.key===" ")walkJumpHeld=false;});
+document.addEventListener("keyup",e=>{
+  walkKeys.delete(e.key.toLowerCase());
+  if(e.code==="Space"||e.key===" ")walkJumpHeld=false;
+  if(e.code==="KeyC"||e.key.toLowerCase()==="c")walkCrouchKeys.delete("KeyC");
+  if(e.code==="ControlLeft"||e.code==="ControlRight")walkCrouchKeys.delete(e.code);
+  else if(e.key==="Control")walkCrouchKeys.delete("Control");
+});
 window.addEventListener("blur",()=>{if(walkMode)pauseWalkInput("窗口失去焦点，漫游已暂停。");});
 document.addEventListener("visibilitychange",()=>{if(walkMode&&document.hidden)pauseWalkInput("页面暂时离开，漫游已暂停。");});
 document.addEventListener("mousemove",e=>{

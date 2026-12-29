@@ -519,7 +519,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         <div class="walk-dialog">
           <div class="walk-dialog-kicker">LABSPACE · WALKTHROUGH</div>
           <h2>第一人称漫游</h2>
-          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入时锁定鼠标；使用 WASD 行走、鼠标转动视角、空格键跳跃。</p>
+          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入时锁定鼠标；使用 WASD 行走、鼠标转动视角、空格键跳跃，按住 Ctrl 或 C 下蹲。</p>
           <div class="walk-door-options">
             <label class="walk-door-option">
               <input type="radio" name="walkDoor" value="0" checked>
@@ -540,7 +540,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 
       <div id="walkHud" hidden>
         <div class="walk-hud-top">
-          <div class="walk-hud-title">第一人称漫游 <span>人体高度 1.70 m · 站立视点 1.56 m</span></div>
+          <div class="walk-hud-title">第一人称漫游 <span id="walkEyeState">人体高度 1.70 m · 站立视点 1.56 m</span></div>
           <div class="walk-hud-actions">
             <span id="walkMouseState" role="status">鼠标未锁定</span>
             <button class="btn" id="walkCaptureBtn" hidden>锁定鼠标</button>
@@ -554,7 +554,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
           <div class="walk-lock-buttons"><button class="btn primary" id="walkResumeBtn">点击锁定鼠标</button><button class="btn" id="walkDragBtn">兼容拖动</button></div>
         </div>
         <div class="walk-hud-help">
-          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>ESC</strong> 解锁鼠标
+          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>Ctrl / C</strong> 下蹲　 <strong>ESC</strong> 解锁鼠标
           <small id="walkMouseHelp">点击锁定鼠标后开始漫游。</small>
         </div>
       </div>
@@ -591,7 +591,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 <script defer src="./src/boxes.js?v=52869be26c23"></script>
 <script defer src="./movement-assets/deployment-config.js?v=baa5ecb18824"></script>
 <script defer src="./assets/honour-photo-atlas.js?v=10b8a933627a"></script>
-<script defer src="./src/labspace.js?v=021dff3d8023"></script>
+<script defer src="./src/labspace.js?v=5312b8fc5c8e"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */
 document.addEventListener("DOMContentLoaded", () => {

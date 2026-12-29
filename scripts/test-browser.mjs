@@ -214,6 +214,23 @@ try {
  if(lockedWalk)assert(relocked,"mouse lock can be reacquired");
  if(!relocked)await page.locator('#walkDragBtn').click();
  await page.evaluate(()=>document.getElementById("scene").focus({preventScroll:true}));
+ // Stand/crouch uses the same rendered camera and collision body, with browser
+ // Ctrl shortcuts retained. A plain C hold is available for normal WASD crouch-walking.
+ await page.keyboard.down("ControlLeft");
+ await page.waitForFunction(()=>Math.abs(labStock.viewState().walkCamera.bodyHeight-1.2)<1e-6);
+ await page.waitForFunction(()=>Math.abs(window.__qaWalkRendered.position[1]-1.06)<1e-6);
+ assert.match(await page.locator('#walkEyeState').textContent(),/下蹲视点 1\.06 m/);
+ await page.keyboard.down("ControlRight");await page.keyboard.up("ControlLeft");
+ await page.waitForTimeout(300);assert.equal((await pose()).bodyHeight,1.2);
+ await page.keyboard.up("ControlRight");
+ await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.70);
+ await page.waitForFunction(()=>Math.abs(window.__qaWalkRendered.position[1]-1.56)<1e-6);
+ await page.keyboard.down("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.2);
+ await page.keyboard.press("Space");await page.waitForTimeout(150);assert.equal((await pose()).footY,0);
+ await page.keyboard.up("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.70);
+ // Ctrl+F5 remains an unhandled browser chord; do not actually reload the regression page.
+ const defaultNotPrevented=await page.evaluate(()=>{const e=new KeyboardEvent("keydown",{key:"F5",code:"F5",ctrlKey:true,bubbles:true,cancelable:true});document.querySelector("#scene").dispatchEvent(e);return !e.defaultPrevented;});
+ assert(defaultNotPrevented);
  // In-place space jump continues independently of keys and lands once even while held.
  await page.evaluate(()=>{window.__walkJumpTrace=[];const b=window.__LABSPACE_THREE_BRIDGE__,r=b.renderFrame;b.renderFrame=function(s){if(labspaceStatus().walk)window.__walkJumpTrace.push(labStock.viewState().walkCamera.footY);return r.call(this,s)};});
  await page.keyboard.down("Space");
@@ -232,6 +249,7 @@ try {
  await page.evaluate(()=>{const n=document.createElement("input");n.id="qaWalkInput";n.style.position="fixed";document.body.append(n);n.focus();});
  await page.keyboard.press("Space");
  assert.equal(await page.locator('#qaWalkInput').inputValue()," ");
+ await page.keyboard.down("ControlLeft");await page.waitForTimeout(250);assert.equal((await pose()).bodyHeight,1.70);await page.keyboard.up("ControlLeft");
  assert.equal((await pose()).footY,0);await page.evaluate(()=>document.getElementById("qaWalkInput").remove());
  if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
@@ -253,7 +271,7 @@ try {
  if(lockedWalk)assert.equal(await page.evaluate(()=>document.pointerLockElement?.id),"scene");
  if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();
- const walkthroughQA={locked:lockedWalk,relocked,drag:true,deniedPauses:true,freeMotionIgnored:true,eye:1.56,apex,landing:true,wall:true};
+ const walkthroughQA={locked:lockedWalk,relocked,drag:true,deniedPauses:true,freeMotionIgnored:true,eye:1.56,crouchEye:1.06,crouchBody:1.2,dualControl:true,crouchJumpRejected:true,browserCtrlF5Preserved:true,apex,landing:true,wall:true};
 
  // Test the real wheel input through the shared orbit camera used by both renderers.
  await page.evaluate(()=>{
