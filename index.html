@@ -7,7 +7,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>102 实验室 ｜ 三维布局</title>
-<link rel="stylesheet" href="./src/labspace.css?v=15b1eccfbbdf">
+<link rel="stylesheet" href="./src/labspace.css?v=c1d266f1b338">
 
 
 
@@ -67,9 +67,22 @@
   .walk-hud-actions #walkMouseState{padding:5px 7px}
   .walk-hud-help{left:8px;right:8px;bottom:8px;padding:6px 8px}
 }
+#walkStockHint{position:absolute;left:50%;top:56%;transform:translateX(-50%);border-radius:8px;background:#351a40d9;color:#fff;padding:8px 13px;font-size:13px;font-weight:700;white-space:nowrap}
+#walkStockHint[hidden],#stockConnection[hidden],#stockReturnBtn[hidden],#walkReturnBtn[hidden]{display:none!important}
+#walkTouchControls{display:none}
+@media(pointer:coarse){
+  .app.walk-mode.walk-drag-enabled #walkTouchControls{position:absolute;display:flex;justify-content:space-between;align-items:flex-end;left:14px;right:14px;bottom:max(14px,env(safe-area-inset-bottom));gap:14px;pointer-events:none}
+  .app.walk-mode .walk-hud-help,.app.walk-mode #walkCaptureBtn{display:none!important}
+  .walk-pad,.walk-touch-actions{display:grid;grid-template-columns:repeat(3,46px);gap:6px;pointer-events:auto;touch-action:none}
+  .walk-pad button:first-child{grid-column:2}.walk-pad button:nth-child(2){grid-column:1;grid-row:2}
+  .walk-touch-actions{grid-template-columns:repeat(2,minmax(56px,1fr))}
+  #walkTouchControls button{min-height:44px;min-width:44px;border:1px solid #e2d0e7;border-radius:9px;background:#fffE;color:#50205d;font-weight:700;touch-action:none;user-select:none}
+  #walkTouchControls button:active{background:#823596;color:white}#walkTouchControls button:disabled{opacity:.43}
+}
+#stockConnection{position:absolute;inset:0;z-index:4;background:#f9f6faeb;display:grid;place-items:center;padding:20px;text-align:center;color:#51235c}
+#stockConnection>div{max-width:410px;background:white;border:1px solid #e6d5e9;padding:22px;border-radius:12px;box-shadow:0 8px 28px #48255022}
+#stockConnection p{font-size:13px;line-height:1.6;margin:10px 0 14px}
 </style>
-
-
 <style id="viewport-tools-layer-fix">
   /* Keep the view / measurement toolbar above the Three.js and measurement canvases. */
   .viewport-tools {
@@ -342,7 +355,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 #stockActions[hidden],#stockTarget[hidden]{display:none}
 #stockTarget,#stockCancel{background:transparent;color:white;border:0;padding:8px 10px;min-height:44px;cursor:pointer;font-size:12px;white-space:nowrap}
 #stockTarget{font-weight:700;overflow:hidden;text-overflow:ellipsis}
-#stockTarget .stock-code-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#stockTarget .stock-code-label{display:block;font-size:10px;opacity:.85;white-space:nowrap}
 #stockCancel{border-left:1px solid #c7a1cd;min-width:44px}
 #stockTarget:hover,#stockCancel:hover{background:#a037b1}
 #stockTarget:focus-visible,#stockCancel:focus-visible{outline:2px solid #ffe2a0;outline-offset:-3px}
@@ -490,6 +503,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
       <div id="cadMarkerSteering" class="cad-model-loading" aria-hidden="true" hidden>转向台架 · 加载中</div>
       <div id="cadMarkerSuspension" class="cad-model-loading" aria-hidden="true" hidden>悬架台架 · 加载中</div>
       <div class="viewport-tools" aria-label="视图工具">
+        <button id="stockReturnBtn" type="button" hidden>返回上次台账</button><button id="walkReturnBtn" type="button" hidden>返回漫游位置</button>
         <button class="active" data-view="door" title="前侧视角">前侧</button>
         <button data-view="3d" title="三维视角">三维</button>
         <button data-view="top" title="顶视图">顶视</button>
@@ -545,13 +559,18 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
           </div>
         </div>
         <div class="walk-crosshair"><i></i><b></b></div>
+        <div id="walkStockHint" hidden></div>
+        <div id="walkTouchControls">
+          <div class="walk-pad"><button data-touch-walk="w" aria-label="前进">▲</button><button data-touch-walk="a" aria-label="左移">◀</button><button data-touch-walk="s" aria-label="后退">▼</button><button data-touch-walk="d" aria-label="右移">▶</button></div>
+          <div class="walk-touch-actions"><button data-touch-walk="jump">跳跃</button><button data-touch-walk="crouch">按住下蹲</button><button data-touch-walk="view">切换视角</button><button data-touch-walk="stock" id="walkTouchStock" disabled>查看物资</button></div>
+        </div>
         <div id="walkLockPrompt" hidden>
-          <strong>继续第一人称漫游</strong>
+          <strong>继续漫游</strong>
           <p id="walkLockReason">点击锁定鼠标后继续。</p>
-          <div class="walk-lock-buttons"><button class="btn primary" id="walkResumeBtn">点击锁定鼠标</button><button class="btn" id="walkDragBtn">兼容拖动</button></div>
+          <div class="walk-lock-buttons"><button class="btn primary" id="walkResumeBtn">点击锁定鼠标</button><button class="btn" id="walkDragBtn">拖动 / 触屏继续</button></div>
         </div>
         <div class="walk-hud-help">
-          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>Ctrl / C</strong> 下蹲　 <strong>V</strong> 切换视角　 <strong>ESC</strong> 解锁鼠标
+          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>Ctrl / C</strong> 下蹲　 <strong>E</strong> 查看物资　 <strong>V</strong> 切换视角　 <strong>ESC</strong> 解锁鼠标
           <small id="walkMouseHelp">点击锁定鼠标后开始漫游。</small>
         </div>
       </div>
@@ -588,7 +607,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 <script defer src="./src/boxes.js?v=52869be26c23"></script>
 <script defer src="./movement-assets/deployment-config.js?v=baa5ecb18824"></script>
 <script defer src="./assets/honour-photo-atlas.js?v=10b8a933627a"></script>
-<script defer src="./src/labspace.js?v=0c4d19b8e2bd"></script>
+<script defer src="./src/labspace.js?v=c1ed2d6129ed"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */
 document.addEventListener("DOMContentLoaded", () => {

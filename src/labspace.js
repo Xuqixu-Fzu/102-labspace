@@ -115,6 +115,7 @@ let walkInputMode="paused",walkLockReason="",walkLockRequest=0,walkLockTimer=0;
 let walkLockGuardUntil=0,walkDiscardFirst=false,walkLookX=0,walkLookY=0;
 let walkReturnCamera=null;
 let walkKeys=new Set();
+const walkTouchKeys=new Map();
 let walkLastFrame=0;
 let walkDragLook=false;
 let walkLastPointer=null;
@@ -1032,9 +1033,9 @@ function updateWalkMovement(now){
   if(!walkInputActive())return;
   updateWalkJump(dt);
   updateWalkCrouch(dt);updateWalkPostureUI();
-  if(!walkKeys.size)return;
-  const forward=(walkKeys.has("w")||walkKeys.has("arrowup")?1:0)-(walkKeys.has("s")||walkKeys.has("arrowdown")?1:0);
-  const right=(walkKeys.has("d")||walkKeys.has("arrowright")?1:0)-(walkKeys.has("a")||walkKeys.has("arrowleft")?1:0);
+  const held=k=>walkKeys.has(k)||[...walkTouchKeys.values()].includes(k);
+  const forward=(held("w")||held("arrowup")?1:0)-(held("s")||held("arrowdown")?1:0);
+  const right=(held("d")||held("arrowright")?1:0)-(held("a")||held("arrowleft")?1:0);
   if(!forward&&!right)return;
   const len=Math.hypot(forward,right)||1;
   const f=forward/len,r=right/len,yaw=walkCamera.yaw;
@@ -1152,7 +1153,7 @@ function clearWalkDrag(){
   if(id!==undefined&&canvas.hasPointerCapture?.(id))try{canvas.releasePointerCapture(id);}catch{}
 }
 function clearWalkInput(ground=false){
-  walkKeys.clear();walkCrouchKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
+  walkKeys.clear();if(typeof walkTouchKeys!=="undefined")walkTouchKeys.clear();walkCrouchKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
   if(ground){walkLastFrame=0;walkMoving=false;} // Pause preserves foot/support and the airborne state.
 }
 function walkPlainTarget(e){return !e.isComposing&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
@@ -4653,6 +4654,7 @@ function render(now=0){
     }
   }else drawSceneFrame();
   if(!firstSceneFrame)firstSceneFrame=performance.now();markCADRendered();updateCADMarkers();
+  updateWalkStockHint(now);
   requestAnimationFrame(render);
 }
 
@@ -5117,7 +5119,7 @@ canvas.addEventListener("dblclick",e=>{
 });
 canvas.addEventListener("pointerdown",e=>{
   if(walkMode){
-    if(e.button===0&&e.isPrimary!==false&&!document.pointerLockElement){
+    if(e.button===0&&(e.pointerType==="touch"||e.isPrimary!==false)&&!document.pointerLockElement&&!walkDragLook){
       if(walkInputMode==="drag"){
         clearWalkDrag();canvas.focus({preventScroll:true});
         walkDragLook=true;walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY,type:e.pointerType};
@@ -5230,6 +5232,7 @@ document.addEventListener("keydown",e=>{
     // Ctrl+W/S/D/A and Ctrl+F5 are browser shortcuts. Arrow keys work while Ctrl
     // is physically held; C can be held with WASD without a browser shortcut.
     if(e.ctrlKey&&!(key.startsWith("arrow")&&[...walkCrouchKeys].some(k=>k.startsWith("Control"))))return;
+    if(key==="e"){e.preventDefault();if(!e.repeat)openWalkStock();return;}
     if(key==="v"){e.preventDefault();if(!e.repeat)toggleWalkPerspective();return;}
     if(e.code==="Space"||key===" "){
       e.preventDefault();if(!e.repeat)requestWalkJump();return;
@@ -5279,7 +5282,7 @@ document.addEventListener("pointerlockchange",()=>{
 });
 document.addEventListener("pointerlockerror",()=>failWalkLock(walkLockRequest));
 function finishPointerInteraction(e){
-  if(walkMode){clearWalkDrag();return;}
+  if(walkMode){if(e.pointerId===walkLastPointer?.id)clearWalkDrag();return;}
   if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
     if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
     else {
@@ -5290,14 +5293,14 @@ function finishPointerInteraction(e){
   }
   dragState=null;
 }
-function cancelPointerInteraction(){
-  if(walkMode){clearWalkDrag();clearWalkLook();return;}
+function cancelPointerInteraction(e){
+  if(walkMode){if(!e||e.pointerId===walkLastPointer?.id){clearWalkDrag();clearWalkLook();}return;}
   dragState=null;
 }
 canvas.addEventListener("pointerup",finishPointerInteraction);
 canvas.addEventListener("pointercancel",cancelPointerInteraction);
-canvas.addEventListener("lostpointercapture",()=>{if(walkMode&&walkDragLook){clearWalkDrag();clearWalkLook();}});
-canvas.addEventListener("pointerleave",()=>{if(walkMode&&walkInputMode==="drag"&&walkDragLook){clearWalkDrag();clearWalkLook();}});
+canvas.addEventListener("lostpointercapture",e=>{if(walkMode&&walkDragLook&&e.pointerId===walkLastPointer?.id){clearWalkDrag();clearWalkLook();}});
+canvas.addEventListener("pointerleave",e=>{if(walkMode&&walkInputMode==="drag"&&walkDragLook&&e.pointerId===walkLastPointer?.id&&e.pointerType!=="touch"){clearWalkDrag();clearWalkLook();}});
 document.addEventListener("pointerup",e=>{if(walkMode&&walkDragLook&&e.pointerId===walkLastPointer?.id)clearWalkDrag();});
 canvas.addEventListener("wheel",e=>{
   if(walkMode){e.preventDefault();return;}
@@ -5317,6 +5320,20 @@ $("#walkResumeBtn").addEventListener("click",requestWalkPointerLock);
 $("#walkDragBtn").addEventListener("click",enableWalkDrag);
 $("#walkCaptureBtn").addEventListener("click",requestWalkPointerLock);
 $("#walkExitBtn").addEventListener("click",exitWalkthrough);
+for(const b of document.querySelectorAll("[data-touch-walk]")){
+  const action=b.dataset.touchWalk;
+  b.addEventListener("pointerdown",e=>{
+    if(!walkInputActive()||e.pointerType!=="touch")return;
+    e.preventDefault();try{b.setPointerCapture(e.pointerId);}catch{}
+    if(["w","a","s","d"].includes(action))walkTouchKeys.set(e.pointerId,action);
+    else if(action==="crouch")walkCrouchKeys.add("Touch"+e.pointerId);
+    else if(action==="jump"){walkTouchKeys.set(e.pointerId,"jump");requestWalkJump();}
+    else if(action==="view")toggleWalkPerspective();
+    else if(action==="stock")openWalkStock();
+  });
+  const release=e=>{const key=walkTouchKeys.get(e.pointerId);walkTouchKeys.delete(e.pointerId);walkCrouchKeys.delete("Touch"+e.pointerId);if(key==="jump"&&![...walkTouchKeys.values()].includes("jump"))walkJumpHeld=false;};
+  for(const event of ["pointerup","pointercancel","lostpointercapture"])b.addEventListener(event,release);
+}
 
 document.querySelectorAll("[data-add]").forEach(b=>b.addEventListener("click",()=>addObject(b.dataset.add)));
 document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{
@@ -5658,27 +5675,56 @@ function stockFrameUrl(place,item){
   if(item)query.set('item',item);else if(place)query.set('place',place);
   return (publicStockEmbed?sharedStockOrigin+'/':'./inventory.html')+'?'+query.toString();
 }
+let stockRequestId=0,stockWaitTimer=0,stockResume=false,stockReceived=false,stockReturnWalk=null;
+const stockOverlay=document.createElement("div");stockOverlay.id="stockConnection";stockOverlay.hidden=true;
+stockOverlay.innerHTML='<div><strong id="stockConnectionTitle" role="status">正在连接物资台账…</strong><p id="stockConnectionText">将保留当前视角和所选库位。</p><button class="btn primary" id="stockRetry" hidden>重试连接</button><button class="btn" id="stockQuit">返回场景</button></div>';
+stockDialog.append(stockOverlay);
+function stockProgress(state){
+  clearTimeout(stockWaitTimer);stockWaitTimer=0;
+  stockOverlay.hidden=state==="ready";
+  if(state==="ready")return;
+  $("#stockConnectionTitle").textContent=state==="failed"?"台账连接暂未成功":"正在连接物资台账…";
+  $("#stockConnectionText").textContent=state==="failed"?"网络可能较慢。可以重试，或返回当前场景。":"正在等待台账确认数据可用。";
+  $("#stockRetry").hidden=state!=="failed";
+  if(state!=="failed")stockWaitTimer=setTimeout(()=>{if(stockDialog.open)stockProgress("failed");},9000);
+}
 function sendStockPlace(){
-  // A deep-linked material is loaded from its iframe URL. An empty place handshake must not close that detail.
-  if(!stockFrame||pendingStockItem)return;
-  if(publicStockEmbed)stockFrame.contentWindow.postMessage({type:'labspace:stock-open',place:pendingStockPlace},sharedStockOrigin);
-  else stockFrame.contentWindow.postMessage({openStock:pendingStockPlace},location.origin==='null'?'*':location.origin);
+  if(!stockFrame||!stockDialog.open)return;
+  if(publicStockEmbed)stockFrame.contentWindow.postMessage({type:"labspace:stock-open",place:pendingStockItem?"":pendingStockPlace,resume:stockResume||!!pendingStockItem,requestId:stockRequestId},sharedStockOrigin);
+  else if(!pendingStockItem&&!stockResume)stockFrame.contentWindow.postMessage({openStock:pendingStockPlace},location.origin==="null"?"*":location.origin);
 }
-function openStock(id='',item=''){
+function openStock(id="",item="",resume=false){
   id=canonicalStockPlace(id);item=normalizeStockItem(item);
-  if(!stockDialog.open){if(walkMode)pauseWalkInput("物资窗口已打开，漫游已暂停。");stockReturnState=captureStockView();}
-  pendingStockPlace=item?'':id;pendingStockItem=item;
-  if(!stockFrame){
-    stockFrame=document.createElement('iframe');
-    stockFrame.title='物资管理';
-    stockFrame.src=stockFrameUrl(pendingStockPlace,pendingStockItem);
-    stockFrame.addEventListener('load',()=>{if(publicStockEmbed)sendStockPlace();});
-    stockDialog.append(stockFrame);
-  }else if(pendingStockItem)stockFrame.src=stockFrameUrl('',pendingStockItem);
-  else sendStockPlace();
+  if(!stockDialog.open){if(walkMode)pauseWalkInput("物资窗口已打开，漫游已暂停");stockReturnState=captureStockView();}
+  pendingStockPlace=item?"":id;pendingStockItem=item;stockResume=resume;stockRequestId++;
+  stockProgress("loading");
   if(!stockDialog.open)stockDialog.showModal();
+  if(!stockFrame){
+    stockReceived=false;stockFrame=document.createElement("iframe");stockFrame.title="物资管理";
+    stockFrame.src=stockFrameUrl(pendingStockPlace,pendingStockItem);
+    stockFrame.addEventListener("load",()=>{if(!stockDialog.open)return;sendStockPlace();if(!publicStockEmbed)stockProgress("ready");});
+    stockDialog.insertBefore(stockFrame,stockOverlay);
+  }else if(pendingStockItem){stockReceived=false;stockFrame.src=stockFrameUrl("",pendingStockItem);}
+  else{sendStockPlace();if(!publicStockEmbed)stockProgress("ready");}
 }
-document.getElementById('stockOpen').onclick=()=>openStock();
+$("#stockRetry").onclick=()=>{
+  stockRequestId++;stockProgress("loading");
+  if(!stockReceived){stockFrame.src=stockFrameUrl(pendingStockPlace,pendingStockItem);}
+  else {stockResume=true;sendStockPlace();}
+};
+$("#stockQuit").onclick=()=>stockDialog.close();
+$("#stockOpen").onclick=()=>openStock("","",!!stockFrame);
+$("#stockReturnBtn").onclick=()=>{openStock("","",true);$("#stockReturnBtn").hidden=true;};
+$("#walkReturnBtn").onclick=()=>{
+  const saved=stockReturnWalk;if(!saved||!cadModelsReady())return;
+  const w=saved.walkCamera;walkCollisionCache=new WeakMap();
+  if(walkPointBlocked(w.x,w.z,(w.bodyHeight||WALK_BODY_HEIGHT)+(w.footY||0),w.footY||0)){showToast("原漫游位置已被占用，无法安全恢复");return;}
+  walkMode=true;$(".app").classList.add("walk-mode");$("#walkHud").hidden=false;$("#walkIntro").hidden=true;
+  restoreStockView(saved);walkThirdPose=null;walkFollowTime=0;stockReturnWalk=null;
+  $("#walkReturnBtn").hidden=true;$("#stockReturnBtn").hidden=true;
+  updateWalkPostureUI();pauseWalkInput("已返回原位置，点击继续漫游",false);
+  if(matchMedia("(pointer: coarse)").matches)enableWalkDrag();
+};
 stockTarget.onclick=()=>openStock(stockTarget.dataset.place);
 stockCancel.onclick=()=>cancelStockSelection();
 stockDialog.addEventListener('click',e=>{if(e.target===stockDialog)stockDialog.close();});
@@ -5690,15 +5736,17 @@ function cancelStockSelection(){
 }
 stockDialog.addEventListener('close',()=>{
   const id=stockCloseLocation,saved=stockReturnState;stockCloseLocation='';stockReturnState=null;
-  if(id){if(walkMode)exitWalkthrough();locateStock(id);}
-  else restoreStockView(saved);
+  clearTimeout(stockWaitTimer);stockWaitTimer=0;stockOverlay.hidden=true;
+  if(publicStockEmbed&&stockFrame)stockFrame.contentWindow.postMessage({type:"labspace:stock-visible",visible:false},sharedStockOrigin);
+  if(id){if(walkMode){stockReturnWalk=saved;exitWalkthrough();}locateStock(id);$("#stockReturnBtn").hidden=false;$("#walkReturnBtn").hidden=!stockReturnWalk;}
+  else {restoreStockView(saved);if(saved?.walk&&matchMedia("(pointer: coarse)").matches)enableWalkDrag();}
 });
 function boxGeometry(o,b){
   const scale=o.id==='pump-blue-rack'?[o.w/1.2,o.h/2,o.d/.5]:[1,1,1];
   const [sx,sy,sz]=scale;
   return {...b,x:b.x*sx,y:b.y*sy,z:b.z*sz,w:b.w*sx,h:b.h*sy,d:b.d*sz};
 }
-function boxHit(o,ray){
+function boxRayHit(o,ray){
   let nearest=Infinity,box=null;
   for(const slot of stockMap.slots){
     if(slot.object!==o.id)continue;
@@ -5706,8 +5754,9 @@ function boxHit(o,ray){
     const t=rayObject({origin:[ray.origin[0],ray.origin[1]-b.y,ray.origin[2]],dir:ray.dir},{...b,x,z,yaw:o.yaw});
     if(t!==null&&t<nearest){nearest=t;box=slot;}
   }
-  return box;
+  return box?{slot:box,t:nearest}:null;
 }
+function boxHit(o,ray){return boxRayHit(o,ray)?.slot||null;}
 function directLayerHit(o,ray){
   if(o.id!=='tool-rack-2')return null;
   const span=rackLayerHeightIntervals(o)[3];
@@ -5717,6 +5766,30 @@ function directLayerHit(o,ray){
     {...o,w:o.w-.066,h:span.hi-low});
   return hit===null?null:stockMap.layers.find(l=>l.id==='R02-L04');
 }
+function walkStockTarget(){
+  if(!walkMode||walkCamera.view!=="first"||!walkInputActive()||stockDialog.open)return "";
+  const pose=walkCameraPose();
+  const ray={origin:pose.position,dir:normalize(pose.target.map((v,i)=>v-pose.position[i]))};
+  const o=pickObject(ray);if(!o||!stockMap.layers.some(l=>l.object===o.id))return "";
+  // Pick only the nearest visible object's front, then an exact box or a real boxless shelf level.
+  const [cx,cz]=roomToWorld(o.x,o.z),c=Math.cos(o.yaw||0),sin=Math.sin(o.yaw||0);
+  const localZ=(ray.origin[0]-cx)*sin+(ray.origin[2]-cz)*c;
+  const dz=ray.dir[0]*sin+ray.dir[2]*c;
+  if(localZ>=-o.d*.5||dz<=1e-6)return "";
+  const front=(-o.d*.5-localZ)/dz;if(front<0||front>2)return "";
+  const hit=boxRayHit(o,ray);if(hit&&hit.t<=2)return hit.slot.id;
+  const y=ray.origin[1]+front*ray.dir[1],spans=rackLayerHeightIntervals(o);
+  const layer=stockMap.layers.find(l=>l.object===o.id&&spans[l.num-1]&&y>=spans[l.num-1].lo-.037&&y<=spans[l.num-1].hi&&!stockMap.slots.some(b=>b.layer===l.id));
+  return layer?.id||"";
+}
+let walkStockHintTime=0;
+function updateWalkStockHint(now){
+  if(now-walkStockHintTime<120)return;walkStockHintTime=now;
+  const id=walkStockTarget(),hint=$("#walkStockHint"),button=$("#walkTouchStock");
+  hint.hidden=!id;if(id){const text=id+" · E 查看物资";if(hint.textContent!==text)hint.textContent=text;}
+  button.disabled=!id;
+}
+function openWalkStock(){const id=walkStockTarget();if(id)openStock(id);else showToast("请靠近货架，将准星对准盒位或置物层");}
 function locateStock(id){
   id=canonicalStockPlace(id);
   const box=stockMap.slots.find(s=>s.id===id);
@@ -5738,7 +5811,8 @@ window.addEventListener('message',e=>{
   if(!stockFrame||e.source!==stockFrame.contentWindow)return;
   if(publicStockEmbed){
     if(e.origin!==sharedStockOrigin)return;
-    if(e.data?.type==='labspace:stock-ready'){sendStockPlace();return;}
+    if(e.data?.type==='labspace:stock-status'){if(stockDialog.open&&e.data.requestId===stockRequestId){stockReceived=true;if(e.data.status==='ready'||!stockOverlay.hidden&&['loading','failed'].includes(e.data.status))stockProgress(e.data.status);}return;}
+    if(e.data?.type==='labspace:stock-ready'){if(stockDialog.open&&!stockReceived)sendStockPlace();return;}
     if(e.data?.type!=='labspace:stock-close')return;
   }else if(e.origin!==location.origin||!e.data?.closeStock&&!e.data?.locate)return;
   if(!stockDialog.open)return;

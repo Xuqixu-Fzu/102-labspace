@@ -227,6 +227,9 @@ approvedLightingCore=approvedLightingCore.replace(newEnvelope,priorRoomDrawing)
  .replace('  const finish=color===ROOM_WALL_WHITE||color===ROOM_CEILING_WHITE||color===ROOM_FLOOR_BLUE;\n  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false,finish?"room-finish":"");','  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false);')
  .replace('drawLines(pts,realisticRendering?"#a1b6c4":"#a9becb",1);','drawLines(pts,realisticRendering?"#7f8b8d":"#b5c1c8",1);')
  .replace('    shading?.setScope?.("room");drawPumpWindowGlazing();\n','');
+// Approved HUD-only inventory hint update, independent of rendering geometry.
+if(approvedLightingCore.split('  updateWalkStockHint(now);\n').length!==2)throw Error('Unexpected HUD hint hook');
+approvedLightingCore=approvedLightingCore.replace('  updateWalkStockHint(now);\n','');
 const protectedCore=approvedLightingCore.replace(decorPattern,'')
  .replace('drawStorageWallFixtures();drawHonourCorner();','drawStorageWallFixtures();')
  .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');

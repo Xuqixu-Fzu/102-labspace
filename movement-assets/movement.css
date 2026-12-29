@@ -309,3 +309,19 @@ dialog{max-height:90vh;max-height:90dvh;overscroll-behavior:contain}
 .out-mode .tip{margin:7px 0 0}
 
 .query-inspection-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:6px 0;min-width:0}.query-inspection-line>small{font-size:12px;color:#66536e;white-space:nowrap}.query-inspection-notice{margin:8px 0;color:#66536e;overflow-wrap:anywhere}
+
+.receipt-next{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.receipt-next[hidden]{display:none!important}
+.receipt-next button{flex:1 1 110px;min-height:44px}
+.picker-head-actions{display:flex;gap:5px;flex-wrap:wrap}.compact-check{display:flex;align-items:center;gap:6px;font-size:13px}.compact-check input{width:17px;height:17px}
+#movementSyncTime{font-size:11px;color:#6e6670}
+@media(max-width:600px){
+ #actions.actions{grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important}
+ #actions button{min-height:47px!important;padding:7px 4px!important}
+ #actions button b{font-size:14px}#actions button small{display:none}
+ .movement-head{padding:10px!important;gap:6px!important}
+ .query-item-balances{display:flex!important;flex-wrap:wrap;gap:4px!important}
+ .query-item-balances span{flex:0 1 auto;padding:4px 6px!important;background:transparent!important;font-size:12px}
+ .query-item-balances span:first-child{background:#f4e7fa!important;font-size:13px;font-weight:650}
+ .query-item-balances b{display:inline!important;font-size:14px!important}
+ .query-item .subline{line-height:1.35;overflow-wrap:anywhere}
+}

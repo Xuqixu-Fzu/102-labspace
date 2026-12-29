@@ -169,7 +169,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
   .workspace{grid-template-columns:minmax(0,1fr)}
   .workspace .sidebar.left{grid-column:1;grid-row:2}
   .workspace .sidebar.right{grid-column:1;grid-row:3}
-  .workspace .viewport{height:460px}
+  .workspace .viewport{height:clamp(360px,calc(100dvh - 175px),620px)}
   .top-title{font-size:13px}
   .topbar .status{display:none}
   .view-chip{font-size:9px;padding:4px 5px}
