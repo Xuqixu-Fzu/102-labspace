@@ -20,6 +20,9 @@ for (const [name,sha] of Object.entries({
    throw new Error('Unreviewed CAD payload: '+name);
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const suppliedBrand=await readFile(new URL('assets/lab102-team-brand.png',root));
+if(digest(suppliedBrand)!=='95b96081d42cf3beb5ef217350c4db3e7619d3d2e91725f8d7977a9f8731b74e'||suppliedBrand.readUInt32BE(16)!==1213||suppliedBrand.readUInt32BE(20)!==330)
+ throw new Error('Header brand must be the user-supplied original 1213 x 330 PNG without resampling.');
 const honourScope={window:{}};
 runInNewContext(await read('assets/honour-photo-atlas.js'),honourScope);
 const photoAtlas=honourScope.window.LABSPACE_HONOUR_ATLAS;

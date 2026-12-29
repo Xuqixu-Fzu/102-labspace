@@ -103,6 +103,15 @@ async function verifyProgressiveStartup(browser){
  return result;
 }
 
+const checkBrand=async page=>{
+ const b=await page.locator('.team-logos img').evaluate(async im=>{
+  await im.decode();const box=im.parentElement.getBoundingClientRect(),r=im.getBoundingClientRect();
+  return {nativeWidth:im.naturalWidth,nativeHeight:im.naturalHeight,fit:getComputedStyle(im).objectFit,boxWidth:box.width,boxHeight:box.height,
+   fullyInside:r.left>=box.left-.5&&r.right<=box.right+.5&&r.top>=box.top-.5&&r.bottom<=box.bottom+.5};
+ });
+ assert(b.nativeWidth===1213&&b.nativeHeight===330&&b.fit==='contain'&&b.boxWidth>=142&&b.boxHeight>=40&&b.fullyInside,'New original logo must be uncropped at every screen width');
+ return b;
+};
 const horizontalFit=async(page,selector)=>{
  const b=await page.locator(selector).boundingBox();
  assert(b&&b.x>=-1&&b.x+b.width<=page.viewportSize().width+1,selector+' exceeds the viewport');
@@ -129,7 +138,8 @@ try {
  await page.keyboard.press('Escape');
 
  assert((await page.locator('#roomSizeChip').textContent()).includes('7.58 m × 9.60 m'));
- assert.equal(await page.locator('.team-logos img').count(),1); // Existing public header brand image, already present before the fixture update.
+ assert.equal(await page.locator('.team-logos img').count(),1);
+ const brandQA=await checkBrand(page);
  assert.equal(await page.locator('img').count(),1);
  await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
@@ -512,6 +522,7 @@ try {
   assert.equal(await target.count(),1);
   await target.click();
   await horizontalFit(p,'#uiInspector');
+  const narrowLogo=await checkBrand(p);
   assert.equal(await p.locator('#uiShowDetails').getAttribute('aria-expanded'),'true');
   assert.equal(await p.locator('#uiInspector').getAttribute('role'),'dialog');
   assert(await p.locator('.workspace .sidebar.left').evaluate(el=>el.inert));
@@ -519,12 +530,12 @@ try {
   await p.locator('#uiHideDetails').click();
   assert.equal(await p.locator('#uiInspector').isVisible(),false);
   assert.equal(await p.evaluate(()=>document.activeElement.id),'uiObjectSearch');
-  narrow[width]={menusInsideViewport:true,details:true,objects:15};
+  narrow[width]={menusInsideViewport:true,details:true,objects:15,logo:narrowLogo};
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  const progressiveStartup=await verifyProgressiveStartup(browser);
- const report={status,gl,narrow,external,errors,walkthroughQA,windowQA,landscapeQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
+ const report={status,gl,narrow,brandQA,external,errors,walkthroughQA,windowQA,landscapeQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {
