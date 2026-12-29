@@ -3108,7 +3108,7 @@ function drawRoomBox(x,y,z,w,h,d,color,yaw=0,rx=0,rz=0){
 
 /* LABSPACE_DECOR_START */
 /* Fixed display fixtures, 2026-12-29. These are visual attachments, not inventory locations.
- * All art is drawn locally; no staff photographs or certificate contents are published.
+ * R02 art is drawn locally; the honour corner uses only approved rectified source-image surfaces.
  * The R02 panel follows its parent rack; the wall exhibits follow the room corner. */
 const labDecorArt = new Map();
 const labDecorGLTextures = new WeakMap();
@@ -3158,79 +3158,31 @@ function rackInfoArt(){
     }
   });
 }
-function plaqueArt(i){
-  const labels=["党支部共联共建","山海师生科技协作站","山海硕博生创新空间"];
-  return decorCanvas("plaque-"+i,720,275,(g,w,h)=>{
-    const gold=g.createLinearGradient(0,0,w,h);gold.addColorStop(0,"#b28a3d");gold.addColorStop(.23,"#f3d384");gold.addColorStop(.55,"#d6af59");gold.addColorStop(1,"#efd08b");
-    g.fillStyle=gold;g.fillRect(0,0,w,h);
-    g.strokeStyle="#ffdc8a";g.lineWidth=5;g.strokeRect(6,6,w-12,h-12);
-    g.strokeStyle="#a68138";g.lineWidth=2;g.strokeRect(13,13,w-26,h-26);
-    // Generic institutional ornament; no award numbers, signatures or personal data.
-    g.strokeStyle="#9f5b36";g.lineWidth=2;g.beginPath();g.arc(w/2,61,27,0,Math.PI*2);g.stroke();
-    decorText(g,"展",w/2,62,30,"#a22f30",700);
-    decorText(g,labels[i],w/2,139,i===0?47:43,"#a32b25",700);
-    decorText(g,"102实验室 · 团队建设",w/2,203,23,"#654f35",500);
-    g.strokeStyle="#9a7939";g.beginPath();g.moveTo(155,231);g.lineTo(w-155,231);g.stroke();
-  });
+/* Exact source-image surfaces, individually rectified and packed in the approved public atlas.
+ * No whole-room photo is used as a texture. The surrounding wall, shelf and frame geometry stays unchanged.
+ * A local Blob URL is used so the same atlas works from file: and GitHub Pages. */
+const labHonourAtlas=window.LABSPACE_HONOUR_ATLAS;
+const labHonourPhoto=new Image();
+if(labHonourAtlas?.webp){
+  const bytes=Uint8Array.from(atob(labHonourAtlas.webp),ch=>ch.charCodeAt(0));
+  const url=URL.createObjectURL(new Blob([bytes],{type:"image/webp"}));
+  labHonourPhoto.addEventListener("load",()=>URL.revokeObjectURL(url),{once:true});
+  labHonourPhoto.addEventListener("error",()=>{URL.revokeObjectURL(url);console.warn("Honour display texture unavailable; preserving the physical display geometry.");},{once:true});
+  labHonourPhoto.src=url;
 }
-function certificateArt(i){
-  return decorCanvas("certificate-"+i,260,350,(g,w,h)=>{
-    const blue=i===8;
-    decorRect(g,0,0,w,h,blue?"#e9f5ff":"#f7f1dd");
-    decorRect(g,8,8,w-16,h-16,blue?"#dceaf6":"#fdf9ed",blue?"#526b9f":"#ac9155",3);
-    g.strokeStyle=blue?"#bccbdc":"#ccb98a";g.lineWidth=1;g.strokeRect(17,17,w-34,h-34);
-    for(const x of [25,235])for(const y of [24,326]){g.strokeStyle=blue?"#6c86a6":"#bc9651";g.beginPath();g.arc(x,y,9,0,Math.PI*2);g.stroke();}
-    if(blue){decorRect(g,31,34,198,280,"#3b75b5");decorText(g,"荣誉展示",130,115,35,"white",600);decorText(g,"证书示意",130,200,26,"#dfecff",500);}
-    else{
-      decorText(g,"荣誉证书",130,83,34,"#a84236",700);
-      decorText(g,"CERTIFICATE",130,118,15,"#8d7855",600);
-      for(let k=0;k<5;k++)decorRect(g,44,157+k*18,172-(k%2)*32,3,"#c4bba7");
-      g.strokeStyle="#b65344";g.lineWidth=2;g.beginPath();g.arc(194,281,20,0,Math.PI*2);g.stroke();decorText(g,"示意",194,281,12,"#b65344",600);
-    }
-  });
+function honourPhotoArt(key){
+  const area=labHonourAtlas?.rects?.[key];
+  if(!area||!labHonourPhoto.complete||!labHonourPhoto.naturalWidth)return null;
+  const [x,y,w,h]=area;
+  return decorCanvas("honour-original-"+key,w,h,g=>g.drawImage(labHonourPhoto,x,y,w,h,0,0,w,h));
 }
-function teamThumb(g,x,y,w,h,i){
-  const palettes=[["#36506b","#a65036","#d0b0a2"],["#99b6c7","#2f6d8a","#e6d2b2"],["#b5b4a4","#34556b","#c05a47"],["#7e9ab0","#2e465c","#d8b58c"]];
-  const p=palettes[i%4];
-  decorRect(g,x,y,w,h,p[0]);decorRect(g,x+3,y+3,w-6,h*.37,p[1]);
-  // Abstract silhouettes/bench shapes: intentionally not real team member photos.
-  decorRect(g,x+3,y+h*.69,w-6,h*.27,p[2]);
-  if(i%3!==2){for(let k=0;k<7;k++){
-    const px=x+w*(.12+k*.126),py=y+h*(.51+.05*(k%2));
-    g.fillStyle=["#e6c4a2","#d3ac92","#f3d9c2"][k%3];g.beginPath();g.arc(px,py,h*.068,0,Math.PI*2);g.fill();
-    decorRect(g,px-w*.037,py+h*.075,w*.074,h*.21,["#263d50","#526c7b","#e7e6de","#9c5143"][k%4]);
-  }}else{
-    decorRect(g,x+w*.14,y+h*.38,w*.72,h*.09,"#cfdae0");
-    decorRect(g,x+w*.19,y+h*.46,w*.06,h*.34,"#a7c3cf");decorRect(g,x+w*.76,y+h*.46,w*.06,h*.34,"#a7c3cf");
-    decorRect(g,x+w*.35,y+h*.54,w*.30,h*.13,"#445c71");
-  }
-  g.strokeStyle="#e9f3fc";g.lineWidth=3;g.strokeRect(x,y,w,h);
-}
-function teamWallArt(){
-  return decorCanvas("team-wall",1080,520,(g,w,h)=>{
-    const bg=g.createLinearGradient(0,0,w,h);bg.addColorStop(0,"#f6faff");bg.addColorStop(.52,"#dfeef9");bg.addColorStop(1,"#bcd9ef");g.fillStyle=bg;g.fillRect(0,0,w,h);
-    g.strokeStyle="#b2cfe3";g.lineWidth=1;
-    for(let x=0;x<w;x+=40){g.beginPath();g.moveTo(x,0);g.lineTo(x,102);g.stroke();}
-    for(let y=20;y<105;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();}
-    decorText(g,"团队风采",w/2,46,42,"#185b8b",700);
-    for(let i=0;i<4;i++){
-      const x=53+i*248;teamThumb(g,x,86,222,120,i);
-      g.fillStyle="#3379b0";g.beginPath();g.moveTo(x+21,211);g.lineTo(x+201,211);g.lineTo(x+111,237);g.closePath();g.fill();
-      decorText(g,String(2023+i),x+111,264,29,"#a96a25",700);
-    }
-    decorRect(g,55,239,977,4,"#3578ac");
-    for(let r=0;r<2;r++)for(let i=0;i<6;i++)teamThumb(g,57+i*161,297+r*85,151,77,4+r*6+i);
-    g.strokeStyle="#5797c4";g.lineWidth=3;g.beginPath();
-    g.moveTo(45,487);g.lineTo(1035,487);g.stroke();
-    for(const cx of [100,980]){g.beginPath();g.arc(cx,486,22,0,Math.PI*2);g.stroke();}
-    decorText(g,"展陈示意",w-81,506,15,"#476d90",500);
-  });
-}
+function plaqueArt(i){return honourPhotoArt("plaque-"+i);}
+function certificateArt(i){return honourPhotoArt("certificate-"+i);}
+function teamWallArt(){return honourPhotoArt("team-wall");}
 function honourTitleArt(){
-  return decorCanvas("honour-title",780,180,(g,w,h)=>{
-    g.shadowColor="rgba(15,28,47,.38)";g.shadowBlur=10;g.shadowOffsetX=4;g.shadowOffsetY=7;
-    decorText(g,"荣誉展示",w/2,86,110,"#132d53",700);
-  });
+  const title=honourPhotoArt("honour-title");if(!title)return null;
+  // Lay out the original lettering at the left above the certificate row, as in the reference photo.
+  return decorCanvas("honour-title-placement",780,180,g=>g.drawImage(title,12,40,430,100));
 }
 function warmLightArt(){
   return decorCanvas("warm-light",256,128,(g,w,h)=>{
@@ -3239,6 +3191,7 @@ function warmLightArt(){
   });
 }
 function drawDecorSurface(art,x,y,z,w,h,yaw=0,alpha=false){
+  if(!art)return;
   const mat=modelMatrix(x,y,z,w,h,1,yaw);
   if(realisticRendering&&window.__LABSPACE_THREE_BRIDGE__?.addSurface){
     window.__LABSPACE_THREE_BRIDGE__.addSurface(art,mat,alpha);return;

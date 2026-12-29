@@ -7,7 +7,7 @@ const root = new URL('../', import.meta.url);
 const read = p => readFile(new URL(p, root), 'utf8');
 const entries = new Set(['src/stock-domain.js','src/qr-code.js','src/stock-labels.js','assets/QR-LICENSE.txt','src/boxes.js','inventory.html','src/stock.js','src/stock.css','src/stock-store.js','scripts/test-stock.mjs','scripts/test-labels.mjs','scripts/test-online-embed.mjs','.gitignore','.nojekyll','README.md','index.html','package.json','package-lock.json',
   'src/index.template.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js',
-  'assets/lab102-team-brand.png','assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
+  'assets/lab102-team-brand.png','assets/honour-photo-atlas.js','assets/cad-payloads.js','assets/labspace-pbr-r160.js','assets/THREE-LICENSE.txt','scripts/build.mjs','scripts/build-pbr.mjs','scripts/check.mjs','scripts/test-browser.mjs','docs/publication.md']);
 const movementRuntime=['movement-assets/movement.css','movement-assets/pegboard-ui.css','movement-assets/photo-ui.css','movement-assets/deployment-config.js','movement-assets/photo-ui.js','movement-assets/auth-crypto.js','movement-assets/jsqr.js','movement-assets/locations.js','movement-assets/tool-groups.js','movement-assets/pegboard-ui.js','movement-assets/inspection-ui.js','movement-assets/form.js','movement-assets/dingtalk.js'];
 for(const p of ['movement.html','movement-assets/JSQR-LICENSE.txt',...movementRuntime])entries.add(p);
 for (const p of entries) await access(new URL(p, root));
@@ -20,6 +20,16 @@ for (const [name,sha] of Object.entries({
    throw new Error('Unreviewed CAD payload: '+name);
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const honourScope={window:{}};
+runInNewContext(await read('assets/honour-photo-atlas.js'),honourScope);
+const photoAtlas=honourScope.window.LABSPACE_HONOUR_ATLAS;
+if(!photoAtlas || photoAtlas.width!==1150 || photoAtlas.height!==750 ||
+   digest(Buffer.from(photoAtlas.webp,'base64'))!=='fe5c3e1baa40ee365611e8d8dca27f82f298d8caf3684f3d48491e3d15f20c19' ||
+   Object.keys(photoAtlas.rects||{}).length!==15)throw new Error('Unreviewed honour display texture atlas');
+for(const [key,box] of Object.entries(photoAtlas.rects)){
+ const [x,y,w,h]=box;
+ if(x<0||y<0||w<=0||h<=0||x+w>photoAtlas.width||y+h>photoAtlas.height)throw new Error('Invalid display atlas crop: '+key);
+}
 // Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
@@ -150,7 +160,7 @@ const movementForm=await read('movement-assets/form.js'),movementDing=await read
 if(!movementForm.includes("credentials:'omit'")||!movementDing.includes('/api/dingtalk/session')||!movementDing.includes('tag.integrity='))throw Error('Registration authorization boundary changed');
 if(/(?:localStorage|sessionStorage)\.setItem|(?:client_secret|ClientSecret)\s*[:=]/.test(movementForm+'\n'+movementDing))throw Error('Private registration credential exposure');
 const html=await read('index.html');
-const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','assets/honour-photo-atlas.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 const seenRuntime=[];
 for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
  if (!m[1].startsWith('./')) throw new Error('Site asset must be relative: '+m[1]);

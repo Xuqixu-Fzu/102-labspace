@@ -30,7 +30,7 @@ const horizontalFit=async(page,selector)=>{
 try {
  const page=await context.newPage(),errors=[],external=[],requests=[];
  page.on('pageerror',error=>errors.push(String(error)));
- page.on('request',r=>{requests.push(r.url());if(!r.url().startsWith('file:'))external.push(r.url());});
+ page.on('request',r=>{requests.push(r.url());if(!r.url().startsWith('file:')&&!r.url().startsWith('blob:null/'))external.push(r.url());});
  const url=new URL('../index.html',import.meta.url).href;
  await page.goto(url);
  await ready(page);
@@ -67,9 +67,9 @@ try {
  const info=fixtureSurfaces.find(f=>f.pixels[0]===500&&f.pixels[1]===1600);
  assert(info&&Math.abs(Math.hypot(...info.matrix.slice(0,3))-.5)<1e-6&&Math.abs(Math.hypot(...info.matrix.slice(4,7))-1.6)<1e-6);
  assert(Math.abs(info.matrix[12]+3.39)<1e-5&&info.matrix[14]<-1.2185); // outer, door-side R02 end
- assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===720&&f.pixels[1]===275).length,3);
- assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===260&&f.pixels[1]===350).length,10);
- assert(fixtureSurfaces.some(f=>f.pixels[0]===1080&&f.pixels[1]===520));
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===385&&f.pixels[1]===131).length,3);
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===116&&f.pixels[1]===179).length,10);
+ assert(fixtureSurfaces.some(f=>f.pixels[0]===750&&f.pixels[1]===365));
  await page.locator('[data-view="door"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15); // hide the doorway plaques with their cutaway wall.
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
@@ -228,7 +228,7 @@ try {
   const phone=await browser.newContext({viewport:{width,height},isMobile:true,hasTouch:true,offline:true});
   const p=await phone.newPage();
   p.on('pageerror',error=>errors.push(String(error)));
-  p.on('request',r=>{if(!r.url().startsWith('file:'))external.push(r.url());});
+  p.on('request',r=>{if(!r.url().startsWith('file:')&&!r.url().startsWith('blob:null/'))external.push(r.url());});
   await p.goto(url);
   await ready(p);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
