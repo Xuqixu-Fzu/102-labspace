@@ -26,9 +26,11 @@ if(digest(suppliedBrand)!=='95b96081d42cf3beb5ef217350c4db3e7619d3d2e91725f8d797
 const honourScope={window:{}};
 runInNewContext(await read('assets/honour-photo-atlas.js'),honourScope);
 const photoAtlas=honourScope.window.LABSPACE_HONOUR_ATLAS;
-if(!photoAtlas || photoAtlas.width!==1150 || photoAtlas.height!==750 ||
-   digest(Buffer.from(photoAtlas.webp,'base64'))!=='fe5c3e1baa40ee365611e8d8dca27f82f298d8caf3684f3d48491e3d15f20c19' ||
-   Object.keys(photoAtlas.rects||{}).length!==15)throw new Error('Unreviewed honour display texture atlas');
+if(!photoAtlas || photoAtlas.width!==1340 || photoAtlas.height!==890 ||
+   digest(Buffer.from(photoAtlas.webp,'base64'))!=='65c4810863911ce34911c26efa5bcb15d19aeff3a876fc88971bb602774210d0' ||
+   Object.keys(photoAtlas.rects||{}).length!==18)throw new Error('Unreviewed honour display texture atlas');
+const honourExpected=['team-wall','honour-title',...Array.from({length:4},(_,i)=>'plaque-'+i),...Array.from({length:12},(_,i)=>'certificate-'+i)];
+if(honourExpected.some(k=>!photoAtlas.rects[k]))throw new Error('Missing original display artwork');
 for(const [key,box] of Object.entries(photoAtlas.rects)){
  const [x,y,w,h]=box;
  if(x<0||y<0||w<=0||h<=0||x+w>photoAtlas.width||y+h>photoAtlas.height)throw new Error('Invalid display atlas crop: '+key);

@@ -154,14 +154,15 @@ try {
    bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,trees,ground,electrical,electricalFaces,cabinet,cabinetFaces,architecture};return render.call(this,state)};
  });
  await page.locator('[data-view="3d"]').click();
- await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===21);
  const fixtureSurfaces=await page.evaluate(()=>window.__qaFixtureSurfaces);
  const info=fixtureSurfaces.find(f=>f.pixels[0]===500&&f.pixels[1]===1600);
  assert(info&&Math.abs(Math.hypot(...info.matrix.slice(0,3))-.5)<1e-6&&Math.abs(Math.hypot(...info.matrix.slice(4,7))-1.6)<1e-6);
  assert(Math.abs(info.matrix[12]+3.39)<1e-5&&info.matrix[14]<-1.2185); // outer, door-side R02 end
- assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===385&&f.pixels[1]===131).length,3);
- assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===116&&f.pixels[1]===179).length,10);
- assert(fixtureSurfaces.some(f=>f.pixels[0]===750&&f.pixels[1]===365));
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===420&&f.pixels[1]===145).length,4);
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===140&&f.pixels[1]===213).length,12);
+ assert(fixtureSurfaces.some(f=>f.pixels[0]===900&&f.pixels[1]===438));
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===780&&f.pixels[1]===180).length,1);
  // The original full-resolution geometry remains, while the single shadow pass is cached.
  const lighting=await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus());
  assert.equal(lighting.quality,'desktop');assert.equal(lighting.shadowSize,2048);
@@ -173,10 +174,10 @@ try {
  await page.locator('[data-view="door"]').click();
  await page.waitForFunction(before=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().shadowPasses>before,staticShadow);
  await page.locator('[data-view="3d"]').click();
- await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===21);
 
  await page.locator('[data-view="door"]').click();
- await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15&&window.__qaWindow?.panes.length===20); // hide the doorway plaques with their cutaway wall.
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===17&&window.__qaWindow?.panes.length===20); // hide the doorway plaques with their cutaway wall.
  const windowQA=await page.evaluate(()=>{
    const q=window.__qaWindow,bridge=window.__LABSPACE_THREE_BRIDGE__;
    const material=bridge.scene.children.filter(m=>m.isMesh&&m.visible&&m.material?.isMeshPhysicalMaterial&&m.material?.transparent&&Math.abs(m.material.opacity-.055)<.001);

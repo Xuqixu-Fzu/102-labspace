@@ -3652,7 +3652,7 @@ function teamWallArt(){return honourPhotoArt("team-wall");}
 function honourTitleArt(){
   const title=honourPhotoArt("honour-title");if(!title)return null;
   // Lay out the original lettering at the left above the certificate row, as in the reference photo.
-  return decorCanvas("honour-title-placement",780,180,g=>g.drawImage(title,12,40,430,100));
+  return decorCanvas("honour-title-placement",780,180,g=>g.drawImage(title,12,34,430,112));
 }
 function warmLightArt(){
   return decorCanvas("warm-light",256,128,(g,w,h)=>{
@@ -3713,11 +3713,11 @@ function drawHonourCorner(){
     drawRoomBox(mx,sy+.023,Z+.095,W,.008,.18,"#9c7954");
     drawRoomBox(mx,sy-.026,Z+.143,W-.10,.011,.018,"#ffe1a5");
     drawDecorSurface(warmLightArt(),mx,sy-.16,Z+.004,W-.08,.26,0,true);
-    for(let i=0;i<5;i++){
-      const px=mx+(i-2)*.291,cy=sy+.026+.178;
-      drawRoomBox(px,cy,Z+.073,.242,.356,.032,"#25282b");
-      drawRoomBox(px,cy,Z+.091,.215,.329,.008,"#c9bda3");
-      drawDecorSurface(certificateArt(i+(sy>1?5:0)),px,cy,Z+.096,.210,.324);
+    for(let i=0;i<6;i++){
+      const px=mx+(i-2.5)*.250,cy=sy+.026+.176;
+      drawRoomBox(px,cy,Z+.073,.230,.352,.032,"#25282b");
+      drawRoomBox(px,cy,Z+.091,.212,.329,.008,"#c9bda3");
+      drawDecorSurface(certificateArt(i+(sy>1?6:0)),px,cy,Z+.096,.207,.324);
     }
   }
   drawRoomBox(mx,1.465,Z+.023,W-.045,.740,.026,"#c6ddeb");
@@ -3726,8 +3726,8 @@ function drawHonourCorner(){
   // Match the original cutaway: plaques disappear only when their hosting doorway wall is hidden.
   if(walkMode||Math.sin(camera.yaw)>=-.20){
     const pz=Z+.72;
-    for(let i=0;i<3;i++){
-      const py=2.12-i*.60;
+    for(let i=0;i<4;i++){
+      const py=2.23-i*.49;
       drawRoomBox(X+.016,py,pz,.028,.407,1.17,"#c6a45b");
       drawDecorSurface(plaqueArt(i),X+.031,py,pz,1.151,.391,Math.PI/2);
     }
