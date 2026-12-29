@@ -47,11 +47,26 @@
 .app.walk-mode .sidebar{display:none!important}
 .app.walk-mode .viewport{position:absolute;inset:0;width:100%;height:100%;min-width:0;background:#e8eef2}
 .app.walk-mode #measureOverlay,.app.walk-mode .view-top,.app.walk-mode .viewport-tools,.app.walk-mode .hintbar,.app.walk-mode #rackPurposeOverflow{display:none!important}
-.app.walk-mode #scene{cursor:grab}
+.app.walk-mode #scene{cursor:crosshair}
+.app.walk-mode.walk-drag-enabled #scene{cursor:grab}
+#walkLockPrompt[hidden]{display:none!important}
+#walkLockPrompt{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,calc(100% - 36px));padding:20px;border:1px solid rgba(230,212,233,.95);border-radius:14px;background:rgba(253,251,254,.96);color:#55295a;box-shadow:0 12px 42px #37174644;text-align:center;pointer-events:auto}
+#walkLockPrompt strong{font-size:17px}
+#walkLockReason{margin:8px 0 14px;font-size:12px;line-height:1.65;color:#76567b}
+.walk-lock-buttons{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.app.walk-mode:not(.walk-pointer-locked):not(.walk-drag-enabled) .walk-crosshair{visibility:hidden}
 .app.walk-mode.walk-dragging #scene{cursor:grabbing}
 .app.walk-mode.walk-pointer-locked #scene{cursor:none}
 .app.walk-mode #walkHud{display:block}
 .app.walk-mode #walkHud[hidden]{display:none!important}
+#walkCaptureBtn[hidden]{display:none!important}
+@media(max-width:640px){
+  .walk-hud-top{left:8px;right:8px;top:8px;flex-direction:column;align-items:stretch;gap:5px}
+  .walk-hud-title{align-self:flex-start;padding:6px 8px}
+  .walk-hud-actions{justify-content:flex-end;flex-wrap:wrap}
+  .walk-hud-actions #walkMouseState{padding:5px 7px}
+  .walk-hud-help{left:8px;right:8px;bottom:8px;padding:6px 8px}
+}
 </style>
 
 
@@ -504,7 +519,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         <div class="walk-dialog">
           <div class="walk-dialog-kicker">LABSPACE · WALKTHROUGH</div>
           <h2>第一人称漫游</h2>
-          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入后使用 WASD 行走、鼠标转动视角、空格键跳跃。</p>
+          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入时锁定鼠标；使用 WASD 行走、鼠标转动视角、空格键跳跃。</p>
           <div class="walk-door-options">
             <label class="walk-door-option">
               <input type="radio" name="walkDoor" value="0" checked>
@@ -527,15 +542,20 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         <div class="walk-hud-top">
           <div class="walk-hud-title">第一人称漫游 <span>人体高度 1.70 m · 站立视点 1.56 m</span></div>
           <div class="walk-hud-actions">
-            <span id="walkMouseState">鼠标已锁定</span>
-            <button class="btn" id="walkResumeBtn" hidden>重新锁定鼠标</button>
+            <span id="walkMouseState" role="status">鼠标未锁定</span>
+            <button class="btn" id="walkCaptureBtn" hidden>锁定鼠标</button>
             <button class="btn danger" id="walkExitBtn">退出漫游</button>
           </div>
         </div>
         <div class="walk-crosshair"><i></i><b></b></div>
+        <div id="walkLockPrompt" hidden>
+          <strong>继续第一人称漫游</strong>
+          <p id="walkLockReason">点击锁定鼠标后继续。</p>
+          <div class="walk-lock-buttons"><button class="btn primary" id="walkResumeBtn">点击锁定鼠标</button><button class="btn" id="walkDragBtn">兼容拖动</button></div>
+        </div>
         <div class="walk-hud-help">
           <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>ESC</strong> 解锁鼠标
-          <small>解锁后按住左键可拖动视角，或点击右上角重新锁定、退出漫游。跳跃不穿越设备和墙体。</small>
+          <small id="walkMouseHelp">点击锁定鼠标后开始漫游。</small>
         </div>
       </div>
     </section>
@@ -571,7 +591,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 <script defer src="./src/boxes.js?v=52869be26c23"></script>
 <script defer src="./movement-assets/deployment-config.js?v=baa5ecb18824"></script>
 <script defer src="./assets/honour-photo-atlas.js?v=10b8a933627a"></script>
-<script defer src="./src/labspace.js?v=ce426a91179e"></script>
+<script defer src="./src/labspace.js?v=021dff3d8023"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */
 document.addEventListener("DOMContentLoaded", () => {

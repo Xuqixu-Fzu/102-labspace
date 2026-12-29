@@ -101,7 +101,9 @@ let walkMode=false;
 let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0};
 let walkVerticalSpeed=0;
 let walkJumpHeld=false;
-let walkLockGuardUntil=0;
+// Only a confirmed native lock (or explicit drag mode) may control a walkthrough.
+let walkInputMode="paused",walkLockReason="",walkLockRequest=0,walkLockTimer=0;
+let walkLockGuardUntil=0,walkDiscardFirst=false,walkLookX=0,walkLookY=0;
 let walkReturnCamera=null;
 let walkKeys=new Set();
 let walkLastFrame=0;
@@ -896,6 +898,8 @@ function updateWalkMovement(now){
   const dt=walkLastFrame?Math.min(.05,Math.max(0,(now-walkLastFrame)/1000)):0;
   walkLastFrame=now;
   if(!dt)return;
+  flushWalkLook();
+  if(!walkInputActive())return;
   updateWalkJump(dt);
   if(!walkKeys.size)return;
   const forward=(walkKeys.has("w")||walkKeys.has("arrowup")?1:0)-(walkKeys.has("s")||walkKeys.has("arrowdown")?1:0);
@@ -914,6 +918,22 @@ function updateWalkLook(dx,dy){
   walkCamera.yaw=Math.atan2(Math.sin(yaw),Math.cos(yaw));
   walkCamera.pitch=Math.max(-1.20,Math.min(1.20,walkCamera.pitch-dy*WALK_LOOK_SENSITIVITY));
 }
+function clearWalkLook(){walkLookX=0;walkLookY=0;walkDiscardFirst=false;walkLockGuardUntil=0;}
+function queueWalkLook(dx,dy){
+  if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
+  // An OS cursor warp can report an entire screen as one delta. Reject it at any time
+  // and bound the total change per rendered frame without carrying stale motion forward.
+  const magnitude=Math.hypot(dx,dy);
+  if(magnitude>480)return;
+  const gain=Math.min(1,120/Math.max(1,magnitude));
+  walkLookX+=dx*gain;walkLookY+=dy*gain;
+  const queued=Math.hypot(walkLookX,walkLookY);
+  if(queued>150){walkLookX*=150/queued;walkLookY*=150/queued;}
+}
+function flushWalkLook(){
+  const dx=walkLookX,dy=walkLookY;walkLookX=0;walkLookY=0;
+  if(walkInputActive()&&(dx||dy))updateWalkLook(dx,dy);
+}
 function clearWalkDrag(){
   const id=walkLastPointer?.id;
   walkDragLook=false;walkLastPointer=null;
@@ -921,28 +941,68 @@ function clearWalkDrag(){
   if(id!==undefined&&canvas.hasPointerCapture?.(id))try{canvas.releasePointerCapture(id);}catch{}
 }
 function clearWalkInput(ground=false){
-  walkKeys.clear();walkJumpHeld=false;clearWalkDrag();
+  walkKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
   if(ground){resetWalkJump();walkLastFrame=0;}
 }
 function walkControlTarget(e){return !e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
+function walkInputActive(){
+  return walkMode&&((walkInputMode==="locked"&&document.pointerLockElement===canvas)||walkInputMode==="drag");
+}
+function clearWalkLockTimer(){if(walkLockTimer){clearTimeout(walkLockTimer);walkLockTimer=0;}}
 function updateWalkLockUI(){
   if(!walkMode)return;
-  const locked=document.pointerLockElement===canvas;
+  const locked=walkInputMode==="locked"&&document.pointerLockElement===canvas;
+  const dragging=walkInputMode==="drag",pending=walkInputMode==="pending";
   $(".app").classList.toggle("walk-pointer-locked",locked);
-  $("#walkResumeBtn").hidden=locked;
-  $("#walkMouseState").textContent=locked?"鼠标已锁定":"未锁定 · 按住左键拖动视角";
+  $(".app").classList.toggle("walk-drag-enabled",dragging);
+  $("#walkLockPrompt").hidden=locked||dragging;
+  $("#walkResumeBtn").disabled=pending;
+  $("#walkResumeBtn").textContent=pending?"正在锁定…":"点击锁定鼠标";
+  $("#walkDragBtn").disabled=pending;
+  $("#walkCaptureBtn").hidden=!dragging;
+  $("#walkMouseState").textContent=locked?"鼠标已锁定":dragging?"兼容拖动模式":pending?"等待浏览器锁定":"鼠标未锁定 · 漫游暂停";
+  $("#walkLockReason").textContent=walkLockReason||"点击下方按钮恢复漫游，鼠标将隐藏并显示固定中心准星。";
+  $("#walkMouseHelp").textContent=locked?"ESC 解锁鼠标并暂停漫游。再次点击即可继续。":dragging?"按住左键或触摸拖动；松开、离开画面立即停止转动。":"点击锁定鼠标后使用 WASD 行走，空格跳跃。";
 }
-function requestWalkPointerLock(){
-  if(!walkMode)return;
-  clearWalkDrag();canvas.focus({preventScroll:true});
-  if(document.pointerLockElement===canvas){updateWalkLockUI();return;}
-  if(!canvas.requestPointerLock){updateWalkLockUI();showToast("当前浏览器可按住鼠标左键或触摸拖动视角");return;}
+function pauseWalkInput(reason,release=true){
+  ++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);
+  walkInputMode="paused";walkLockReason=reason||"已暂停。点击重新锁定鼠标后继续。";
+  if(release&&document.pointerLockElement===canvas)document.exitPointerLock();
+  updateWalkLockUI();
+}
+function acceptWalkLock(){
+  clearWalkLockTimer();clearWalkInput(true);walkInputMode="locked";walkLockReason="";
+  walkDiscardFirst=true;walkLockGuardUntil=performance.now()+180;
+  canvas.focus({preventScroll:true});updateWalkLockUI();
+}
+function failWalkLock(ticket,reason){
+  if(!walkMode||ticket!==walkLockRequest||walkInputMode!=="pending")return;
+  if(document.pointerLockElement===canvas){acceptWalkLock();return;}
+  pauseWalkInput(reason||"浏览器未允许锁定鼠标。请再次点击锁定，或明确选择兼容拖动。",false);
+}
+function requestWalkPointerLock(e){
+  if(!walkMode||walkInputMode==="pending"||document.hidden)return;
+  if(document.pointerLockElement===canvas){acceptWalkLock();return;}
+  if(e&&e.isTrusted===false)return;
+  if(!canvas.requestPointerLock){pauseWalkInput("此浏览器不支持鼠标锁定。推荐在独立 Chrome / Edge 中打开，或选择兼容拖动。");return;}
+  clearWalkInput(true);walkInputMode="pending";
+  walkLockReason="等待浏览器确认鼠标锁定。如浏览器弹出权限提示，请允许。";
+  const ticket=++walkLockRequest;
+  updateWalkLockUI();canvas.focus({preventScroll:true});
+  // Keep the request synchronous within the genuine click activation.
   try{
     const result=canvas.requestPointerLock();
-    if(result&&typeof result.catch==="function")result.catch(()=>{if(walkMode){clearWalkDrag();updateWalkLockUI();}});
-  }catch(err){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
+    if(result&&typeof result.catch==="function")result.catch(()=>failWalkLock(ticket));
+    walkLockTimer=setTimeout(()=>failWalkLock(ticket,"未获得鼠标锁定。请再次点击锁定，或选择兼容拖动。"),4000);
+  }catch{failWalkLock(ticket);}
 }
-function startWalkthrough(){
+function enableWalkDrag(){
+  if(!walkMode)return;
+  ++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);
+  if(document.pointerLockElement===canvas)document.exitPointerLock();
+  walkInputMode="drag";walkLockReason="";canvas.focus({preventScroll:true});updateWalkLockUI();
+}
+function startWalkthrough(e){
   if(!cadModelsReady()){showToast("精细台架碰撞模型尚未就绪，稍后可进入漫游");return;}
   const selected=document.querySelector('input[name="walkDoor"]:checked');
   const doorIndex=selected?Number(selected.value):0;
@@ -951,20 +1011,22 @@ function startWalkthrough(){
   walkReturnCamera={...camera,target:[...camera.target]};
   walkCollisionCache=new WeakMap();
   walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0};
-  clearWalkInput(true);walkLockGuardUntil=0;
+  clearWalkInput(true);clearWalkLockTimer();walkInputMode="paused";walkLockReason="";
   if(pumpEditState)exitPumpEditMode();
   walkMode=true;
   $(".app").classList.add("walk-mode");
   $("#walkIntro").hidden=true;
   $("#walkHud").hidden=false;
   updateWalkLockUI();
-  requestWalkPointerLock();
+  // Coarse touch devices have no persistent mouse cursor to capture.
+  if(e?.pointerType==="touch"||(matchMedia("(pointer: coarse)").matches&&!matchMedia("(any-pointer: fine)").matches))enableWalkDrag();
+  else requestWalkPointerLock(e);
 }
 function exitWalkthrough(){
   if(!walkMode)return;
-  walkMode=false;clearWalkInput(true);walkLockGuardUntil=0;
+  walkMode=false;++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);walkInputMode="paused";
   if(document.pointerLockElement===canvas)document.exitPointerLock();
-  $(".app").classList.remove("walk-mode","walk-pointer-locked","walk-dragging");
+  $(".app").classList.remove("walk-mode","walk-pointer-locked","walk-dragging","walk-drag-enabled");
   $("#walkHud").hidden=true;$("#walkIntro").hidden=true;
   if(walkReturnCamera)camera={...walkReturnCamera,target:[...walkReturnCamera.target]};
   walkReturnCamera=null;
@@ -4523,12 +4585,16 @@ canvas.addEventListener("dblclick",e=>{
 });
 canvas.addEventListener("pointerdown",e=>{
   if(walkMode){
-    if(!document.pointerLockElement&&e.button===0&&e.isPrimary!==false){
-      clearWalkDrag();canvas.focus({preventScroll:true});
-      walkDragLook=true;walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY};
-      $(".app").classList.add("walk-dragging");
-      try{canvas.setPointerCapture(e.pointerId);}catch{}
-      e.preventDefault();
+    if(e.button===0&&e.isPrimary!==false&&!document.pointerLockElement){
+      if(walkInputMode==="drag"){
+        clearWalkDrag();canvas.focus({preventScroll:true});
+        walkDragLook=true;walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY,type:e.pointerType};
+        $(".app").classList.add("walk-dragging");
+        try{canvas.setPointerCapture(e.pointerId);}catch{}
+        e.preventDefault();
+      }else if(walkInputMode==="paused"&&e.pointerType!=="touch"){
+        requestWalkPointerLock(e);e.preventDefault();
+      }
     }
     return;
   }
@@ -4558,10 +4624,14 @@ canvas.addEventListener("pointerdown",e=>{
 canvas.addEventListener("pointermove",e=>{
   if(walkMode){
     // Pointer lock uses only relative mousemove. Unlocked drag uses only client deltas.
-    if(document.pointerLockElement===canvas){clearWalkDrag();return;}
+    if(walkInputMode!=="drag"||document.pointerLockElement===canvas){clearWalkDrag();return;}
     if(walkDragLook&&walkLastPointer&&e.pointerId===walkLastPointer.id){
+      const r=canvas.getBoundingClientRect();
+      if((walkLastPointer.type==="mouse"&&!(e.buttons&1))||e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){
+        clearWalkDrag();clearWalkLook();return;
+      }
       const dx=e.clientX-walkLastPointer.x,dy=e.clientY-walkLastPointer.y;
-      updateWalkLook(dx,dy);walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY};
+      walkLastPointer.x=e.clientX;walkLastPointer.y=e.clientY;queueWalkLook(dx,dy);
     }
     return;
   }
@@ -4620,11 +4690,10 @@ document.addEventListener("keydown",e=>{
     const key=e.key.toLowerCase();
     if(key==="escape"){
       e.preventDefault();
-      if(document.pointerLockElement===canvas)document.exitPointerLock();
-      else updateWalkLockUI();
+      pauseWalkInput("鼠标已解锁。点击重新锁定后继续漫游。");
       return;
     }
-    if(!walkControlTarget(e))return;
+    if(!walkControlTarget(e)||!walkInputActive())return;
     if(e.code==="Space"||key===" "){
       e.preventDefault();if(!e.repeat)requestWalkJump();return;
     }
@@ -4648,25 +4717,24 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Escape"&&pumpEditState)exitPumpEditMode();
 });
 document.addEventListener("keyup",e=>{walkKeys.delete(e.key.toLowerCase());if(e.code==="Space"||e.key===" ")walkJumpHeld=false;});
-window.addEventListener("blur",()=>{if(walkMode)clearWalkInput(true);});
-document.addEventListener("visibilitychange",()=>{if(walkMode&&document.hidden)clearWalkInput(true);});
+window.addEventListener("blur",()=>{if(walkMode)pauseWalkInput("窗口失去焦点，漫游已暂停。");});
+document.addEventListener("visibilitychange",()=>{if(walkMode&&document.hidden)pauseWalkInput("页面暂时离开，漫游已暂停。");});
 document.addEventListener("mousemove",e=>{
-  if(!walkMode||document.pointerLockElement!==canvas)return;
-  const dx=e.movementX||0,dy=e.movementY||0;
-  // Some browsers deliver a one-off cursor warp while acquiring lock. Reject only large transition deltas.
-  if(performance.now()<walkLockGuardUntil&&(Math.abs(dx)>96||Math.abs(dy)>96))return;
-  updateWalkLook(dx,dy);
+  if(!walkMode||walkInputMode!=="locked"||document.pointerLockElement!==canvas||!e.isTrusted)return;
+  const dx=e.movementX,dy=e.movementY;
+  if(walkDiscardFirst){walkDiscardFirst=false;if(Math.hypot(dx,dy)>48)return;}
+  if(performance.now()<walkLockGuardUntil&&Math.hypot(dx,dy)>96)return;
+  queueWalkLook(dx,dy);
 });
 document.addEventListener("pointerlockchange",()=>{
-  if(!walkMode)return;
-  clearWalkInput();
-  walkLockGuardUntil=document.pointerLockElement===canvas?performance.now()+120:0;
-  if(document.pointerLockElement===canvas)canvas.focus({preventScroll:true});
-  updateWalkLockUI();
+  if(document.pointerLockElement===canvas){
+    if(walkMode&&(walkInputMode==="pending"||walkInputMode==="locked")&&!document.hidden)acceptWalkLock();
+    else document.exitPointerLock(); // A late lock must not capture the cursor after exit.
+  }else if(walkMode&&(walkInputMode==="locked"||walkInputMode==="pending")){
+    pauseWalkInput("鼠标已解锁。点击重新锁定后继续漫游。",false);
+  }
 });
-document.addEventListener("pointerlockerror",()=>{
-  if(walkMode){clearWalkDrag();updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
-});
+document.addEventListener("pointerlockerror",()=>failWalkLock(walkLockRequest));
 function finishPointerInteraction(e){
   if(walkMode){clearWalkDrag();return;}
   if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
@@ -4680,12 +4748,14 @@ function finishPointerInteraction(e){
   dragState=null;
 }
 function cancelPointerInteraction(){
-  if(walkMode){clearWalkDrag();return;}
+  if(walkMode){clearWalkDrag();clearWalkLook();return;}
   dragState=null;
 }
 canvas.addEventListener("pointerup",finishPointerInteraction);
 canvas.addEventListener("pointercancel",cancelPointerInteraction);
-canvas.addEventListener("lostpointercapture",()=>{if(walkMode)clearWalkDrag();});
+canvas.addEventListener("lostpointercapture",()=>{if(walkMode&&walkDragLook){clearWalkDrag();clearWalkLook();}});
+canvas.addEventListener("pointerleave",()=>{if(walkMode&&walkInputMode==="drag"&&walkDragLook){clearWalkDrag();clearWalkLook();}});
+document.addEventListener("pointerup",e=>{if(walkMode&&walkDragLook&&e.pointerId===walkLastPointer?.id)clearWalkDrag();});
 canvas.addEventListener("wheel",e=>{
   if(walkMode){e.preventDefault();return;}
   e.preventDefault();camera.distance=Math.max(.8,Math.min(35,camera.distance*Math.exp(e.deltaY*.001)));
@@ -4701,6 +4771,8 @@ $("#walkthroughBtn").addEventListener("click",()=>{$("#walkIntro").hidden=false;
 $("#walkCancelBtn").addEventListener("click",()=>{$("#walkIntro").hidden=true;});
 $("#walkStartBtn").addEventListener("click",startWalkthrough);
 $("#walkResumeBtn").addEventListener("click",requestWalkPointerLock);
+$("#walkDragBtn").addEventListener("click",enableWalkDrag);
+$("#walkCaptureBtn").addEventListener("click",requestWalkPointerLock);
 $("#walkExitBtn").addEventListener("click",exitWalkthrough);
 
 document.querySelectorAll("[data-add]").forEach(b=>b.addEventListener("click",()=>addObject(b.dataset.add)));
@@ -5051,7 +5123,7 @@ function sendStockPlace(){
 }
 function openStock(id='',item=''){
   id=canonicalStockPlace(id);item=normalizeStockItem(item);
-  if(!stockDialog.open){if(walkMode)clearWalkInput(true);stockReturnState=captureStockView();if(document.pointerLockElement===canvas)document.exitPointerLock();}
+  if(!stockDialog.open){if(walkMode)pauseWalkInput("物资窗口已打开，漫游已暂停。");stockReturnState=captureStockView();}
   pendingStockPlace=item?'':id;pendingStockItem=item;
   if(!stockFrame){
     stockFrame=document.createElement('iframe');

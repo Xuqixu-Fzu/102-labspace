@@ -175,7 +175,7 @@ try {
  await page.locator('#walkthroughBtn').click();
  await page.locator('#walkStartBtn').click();
  await page.waitForFunction(()=>labspaceStatus().walk&&window.__LABSPACE_THREE_BRIDGE__.lightingStatus().frameWalk&&window.__qaWalkRendered?.fov===75);
- await page.waitForTimeout(250);
+ await page.waitForFunction(()=>!document.querySelector("#walkResumeBtn").disabled);
  const start=await pose();
  assert.equal(start.footY,0);
  assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
@@ -188,31 +188,31 @@ try {
   await page.waitForTimeout(100);let b=await pose();assert(shift(a.yaw,b.yaw)>.10,"locked right");
   await page.mouse.move(cx,cy,{steps:5});await page.waitForTimeout(100);let c=await pose();
   assert(shift(b.yaw,c.yaw)<-.10&&Math.abs(shift(a.yaw,c.yaw))<.035,"locked left returns");
-  // Feed additional relative deltas through the same DOM handler to prove wrapped multi-turn arithmetic.
-  const rotations=await page.evaluate(()=>{
-    let total=0;
-    for(let i=0;i<70;i++){
-      const a=labStock.viewState().walkCamera.yaw;
-      document.dispatchEvent(new MouseEvent("mousemove",{movementX:100,movementY:0,bubbles:true}));
-      const b=labStock.viewState().walkCamera.yaw;
-      total+=Math.atan2(Math.sin(b-a),Math.cos(b-a));
-    }
-    return {total,end:labStock.viewState().walkCamera.yaw};
-  });
-  assert(rotations.total>Math.PI*4&&Math.abs(rotations.end)<=Math.PI,"unbounded turns with wrapped yaw");
+  // A forged single large relative event must never turn the viewpoint. Physical
+  // multi-turn mouse tests are run separately in a foreground desktop browser.
+  let preWarp=await pose();
+  await page.evaluate(()=>document.dispatchEvent(new MouseEvent("mousemove",{movementX:1428,movementY:0,bubbles:true})));
+  await page.waitForTimeout(150);assert(Math.abs(shift(preWarp.yaw,(await pose()).yaw))<.001,"untrusted warp ignored");
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.pointerLockElement);
  }
- // Unlocked input is a separate path and must not also process mousemove.
+ // Unlock pauses movement; free pointer motion and keyboard do not alter pose.
+ const paused=await pose();await page.locator('#walkLockPrompt').waitFor({state:'visible'});
+ await page.mouse.move(cx+400,cy-180);await page.mouse.move(cx-400,cy+180);await page.keyboard.down("w");await page.waitForTimeout(250);await page.keyboard.up("w");
+ assert.deepEqual(await pose(),paused,"unlocked view paused");
+ // Drag mode is explicit. A normal move without a pressed button cannot rotate.
+ await page.locator('#walkDragBtn').click();
  await page.mouse.move(cx,cy);await page.mouse.down();let beforeDrag=await pose();
- await page.mouse.move(cx+100,cy,{steps:6});await page.mouse.up();
- let afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)>.10,"unlocked drag right");
+ await page.mouse.move(cx+100,cy,{steps:6});await page.waitForTimeout(120);await page.mouse.up();
+ let afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)>.10,"explicit drag right");
  await page.mouse.move(cx,cy);await page.mouse.down();beforeDrag=await pose();
- await page.mouse.move(cx-100,cy,{steps:6});await page.mouse.up();
- afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)<-.10,"unlocked drag left");
- await page.locator('#walkResumeBtn').click();await page.waitForTimeout(250);
+ await page.mouse.move(cx-100,cy,{steps:6});await page.waitForTimeout(120);await page.mouse.up();
+ afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)<-.10,"explicit drag left");
+ await page.mouse.move(cx+400,cy+180);await page.waitForTimeout(120);assert.deepEqual(await pose(),afterDrag,"drag release freezes view");
+ await page.locator('#walkCaptureBtn').click();await page.waitForTimeout(350);
  const relocked=await page.evaluate(()=>document.pointerLockElement?.id==="scene");
  if(lockedWalk)assert(relocked,"mouse lock can be reacquired");
+ if(!relocked)await page.locator('#walkDragBtn').click();
  await page.evaluate(()=>document.getElementById("scene").focus({preventScroll:true}));
  // In-place space jump continues independently of keys and lands once even while held.
  await page.evaluate(()=>{window.__walkJumpTrace=[];const b=window.__LABSPACE_THREE_BRIDGE__,r=b.renderFrame;b.renderFrame=function(s){if(labspaceStatus().walk)window.__walkJumpTrace.push(labStock.viewState().walkCamera.footY);return r.call(this,s)};});
@@ -236,12 +236,24 @@ try {
  if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
  await page.locator('#walkthroughBtn').click();await page.locator('#walkStartBtn').click();await page.waitForFunction(()=>labspaceStatus().walk&&window.__qaWalkRendered?.fov===75);
+ await page.waitForFunction(()=>!document.querySelector("#walkResumeBtn").disabled);if(!await page.evaluate(()=>Boolean(document.pointerLockElement)))await page.locator("#walkDragBtn").click();
  const reentered=await pose();assert.equal(reentered.footY,0);assert(same(reentered.yaw,0));assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
  await page.evaluate(()=>document.getElementById("scene").focus({preventScroll:true}));await page.keyboard.down("s");await page.waitForTimeout(450);await page.keyboard.up("s");
  const wallPose=await pose();assert(wallPose.x>=-3.511&&wallPose.x<reentered.x-.08,"real wall collision");
  if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();
- const walkthroughQA={locked:lockedWalk,relocked,drag:true,eye:1.56,apex,landing:true,wall:true};
+ // Rejected capture does not silently re-enable desktop controls; user can retry.
+ await page.evaluate(()=>{const c=document.querySelector("#scene");window.qaNativeLock=c.requestPointerLock;c.requestPointerLock=()=>Promise.reject(new DOMException("QA denied","NotAllowedError"));});
+ await page.locator('#walkthroughBtn').click();await page.locator('#walkStartBtn').click();
+ await page.waitForFunction(()=>document.querySelector("#walkMouseState").textContent.includes("暂停"));
+ assert(await page.locator('#walkLockPrompt').isVisible());assert.equal(await page.evaluate(()=>document.pointerLockElement),null);
+ const denied=await pose();await page.mouse.move(cx+260,cy-100);await page.mouse.move(cx-260,cy+100);await page.keyboard.press("Space");await page.waitForTimeout(250);assert.deepEqual(await pose(),denied,"denied capture freezes movement and jump");
+ await page.evaluate(()=>{document.querySelector("#scene").requestPointerLock=window.qaNativeLock;});
+ await page.locator('#walkResumeBtn').click();await page.waitForTimeout(350);
+ if(lockedWalk)assert.equal(await page.evaluate(()=>document.pointerLockElement?.id),"scene");
+ if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
+ await page.locator('#walkExitBtn').click();
+ const walkthroughQA={locked:lockedWalk,relocked,drag:true,deniedPauses:true,freeMotionIgnored:true,eye:1.56,apex,landing:true,wall:true};
 
  // Test the real wheel input through the shared orbit camera used by both renderers.
  await page.evaluate(()=>{
