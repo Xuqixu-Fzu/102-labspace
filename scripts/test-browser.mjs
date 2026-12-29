@@ -173,6 +173,7 @@ try {
    return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,trees:q.trees.length,ground:q.ground.length,electrical:q.electrical.length,electricalFaces:q.electricalFaces.length,cabinet:q.cabinet.length,cabinetFaces:q.cabinetFaces.length,
      groundedCabinet:q.cabinet.some(m=>m[13]<.1&&Math.abs(m[13]-m[5]/2)<1e-7&&Math.abs(m[14]-1.46)<.001),
      shallowCabinet:q.cabinet.every(m=>m[12]-Math.abs(m[0])/2>=3.57&&m[14]>.624&&m[14]<2.8128),
+     cabinetTopClear:q.cabinet.every(m=>m[13]+Math.hypot(m[4],m[5],m[6])/2<=2.04001),
      faceGeometry:q.cabinetFaces.some(f=>f.matrix[12]>3.57&&f.matrix[12]<3.72&&Math.abs(f.matrix[14]-1.46)<.001&&f.matrix[5]>1.7),
      clearTop:q.panes.filter(m=>m[13]>3.0576).length,clearWings:q.panes.filter(m=>m[13]<3.0576&&Math.abs(m[14])>2.8128).length,
      smallOpening:q.panes.filter(m=>m[13]<3.0576&&Math.abs(m[14])<2.8128).length,
@@ -180,7 +181,7 @@ try {
      centreOpaque:q.architecture.some(r=>r.color==="#f6f7f7"&&Math.abs(r.matrix[12]-3.79)<1e-4&&Math.abs(r.matrix[14])<2&&r.matrix[5]>1.8&&r.matrix[10]>2),transparent:material.length===20&&material.every(m=>!m.castShadow&&!m.receiveShadow&&!m.material.depthWrite),
       floor:q.architecture.some(a=>a.color==="#b6d3e6"&&a.matrix[13]<0),walls:q.architecture.some(a=>a.color==="#f6f7f7")};
  });
- assert(windowQA.count===20&&Math.abs(windowQA.area-11.85927608)<1e-4&&windowQA.clearTop===10&&windowQA.clearWings===8&&windowQA.smallOpening===2&&windowQA.electrical>=20&&windowQA.electricalFaces===1&&windowQA.cabinet>=16&&windowQA.cabinetFaces===1&&windowQA.groundedCabinet&&windowQA.shallowCabinet&&windowQA.faceGeometry&&windowQA.fixtureClearance&&windowQA.centreOpaque&&windowQA.x&&windowQA.sky===0&&windowQA.trees===0&&windowQA.ground===0&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
+ assert(windowQA.count===20&&Math.abs(windowQA.area-11.85927608)<1e-4&&windowQA.clearTop===10&&windowQA.clearWings===8&&windowQA.smallOpening===2&&windowQA.electrical>=20&&windowQA.electricalFaces===1&&windowQA.cabinet===15&&windowQA.cabinetTopClear&&windowQA.cabinetFaces===1&&windowQA.groundedCabinet&&windowQA.shallowCabinet&&windowQA.faceGeometry&&windowQA.fixtureClearance&&windowQA.centreOpaque&&windowQA.x&&windowQA.sky===0&&windowQA.trees===0&&windowQA.ground===0&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
 
 

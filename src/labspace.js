@@ -4040,14 +4040,6 @@ function drawEmbeddedPumpWallCabinet(){
   const [hy,hz]=position(.058,.472);
   box(face-.010,hy,hz,.020,.105*c.sy,.025*c.sx,"#c7c6b7");
   box(face-.016,hy,hz,.013,.045*c.sy,.010*c.sx,"#85877b");
-  // Two closely spaced vertical metallic conduit covers above the enclosure, as photographed.
-  const conduitTop=room.h-.10*c.sy,conduitH=conduitTop-h;
-  for(const offset of [-.024,.024]){
-    const pz=z+offset*c.sx;
-    box(x-.022,h+conduitH/2,pz,.037,conduitH,.042*c.sx,"#929c9e");
-    box(x-.047,h+conduitH/2,pz-.010*c.sx,.010,conduitH,.009*c.sx,"#c8d0cf");
-    for(const v of [.13,.76])box(x-.042,h+conduitH*v,pz,.042,.033*c.sy,.054*c.sx,"#747f80");
-  }
 }
 function drawPumpWallElectrical(){
   // Three shallow, fixed electrical enclosures seen to the left of the existing XL-21 floor cabinet.

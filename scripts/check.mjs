@@ -152,7 +152,7 @@ approvedLightingCore=approvedLightingCore.replace(/function drawWalkAvatar\(\)\{
 // all existing unrelated renderer/geometry guards.
 const envelopeStart=approvedLightingCore.indexOf("/* LABSPACE_WINDOW_START */"),envelopeEnd=approvedLightingCore.indexOf("function drawLines(",envelopeStart);
 const newEnvelope=approvedLightingCore.slice(envelopeStart,envelopeEnd);
-if(envelopeStart<0||digest(newEnvelope)!=="cd22847f5e31b19eb0d64e6e49e45dbbc07a0365b9df65e2b4f2d4c4bc3eda52")throw Error("Approved window wall differs.");
+if(envelopeStart<0||digest(newEnvelope)!=="b8147682b5f8430e9005b59a9307e5b54adf58f39d0da35d9e4624f7a73097cc")throw Error("Approved window wall differs.");
 const planStart=newEnvelope.indexOf("function pumpWindowPlan("),planEnd=newEnvelope.indexOf("function pumpWindowVisible(",planStart);
 const windowPlan=runInNewContext(newEnvelope.slice(planStart,planEnd)+"\npumpWindowPlan("+layout.room.d+","+layout.room.h+")");
 // A complete, non-overlapping architectural partition, retaining the independent small opening.
