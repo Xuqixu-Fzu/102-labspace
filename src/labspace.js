@@ -1,8 +1,7 @@
 /* LABSPACE runtime derived from the R14 V4.5.6.2 editor; public data and CAD payloads are separate. */
 (() => {
 "use strict";
-const CAD_GLB_GZIP_B64 = window.LABSPACE_CAD.steering;
-const SUSPENSION_GLB_GZIP_B64 = window.LABSPACE_CAD.suspension;
+// The complete original CAD is loaded after the first usable room frame.
 const SUSPENSION_CAD_SIZE=[2.1297629706082524,3.0003776379789153,1.321377637978925];
 const SUSPENSION_CAD_CENTER=[0,0,0];
 const SUSPENSION_CAD_REVISION = "R14-STEP-7CYL-88PARTS-20261112";
@@ -711,6 +710,8 @@ function gltfThreeGeometryData(gltf,binData,positionIndex,normalIndex,indexIndex
     const a=gltf.accessors[index],v=gltf.bufferViews[a.bufferView];
     if(!a||a.type!=="VEC3"||a.componentType!==5126)throw new Error("Three.js CAD 顶点格式不受支持");
     const stride=v.byteStride||12,start=(v.byteOffset||0)+(a.byteOffset||0);
+    const absolute=binData.byteOffset+start;
+    if(nativeLittleEndian&&stride===12&&absolute%4===0&&start+a.count*12<=binData.byteLength)return new Float32Array(binData.buffer,absolute,a.count*3);
     const dv=new DataView(binData.buffer,binData.byteOffset,binData.byteLength),out=new Float32Array(a.count*3);
     for(let i=0;i<a.count;i++)for(let k=0;k<3;k++)out[i*3+k]=dv.getFloat32(start+i*stride+k*4,true);
     return out;
@@ -719,6 +720,8 @@ function gltfThreeGeometryData(gltf,binData,positionIndex,normalIndex,indexIndex
     const a=gltf.accessors[index],v=gltf.bufferViews[a.bufferView],bytes=a.componentType===5125?4:(a.componentType===5123?2:0);
     if(!bytes)throw new Error("Three.js CAD 索引格式不受支持");
     const stride=v.byteStride||bytes,start=(v.byteOffset||0)+(a.byteOffset||0);
+    const absolute=binData.byteOffset+start;
+    if(nativeLittleEndian&&stride===bytes&&absolute%bytes===0&&start+a.count*bytes<=binData.byteLength)return bytes===4?new Uint32Array(binData.buffer,absolute,a.count):new Uint16Array(binData.buffer,absolute,a.count);
     const dv=new DataView(binData.buffer,binData.byteOffset,binData.byteLength),out=bytes===4?new Uint32Array(a.count):new Uint16Array(a.count);
     for(let i=0;i<a.count;i++)out[i]=bytes===4?dv.getUint32(start+i*stride,true):dv.getUint16(start+i*stride,true);
     return out;
@@ -940,6 +943,7 @@ function requestWalkPointerLock(){
   }catch(err){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
 }
 function startWalkthrough(){
+  if(!cadModelsReady()){showToast("精细台架碰撞模型尚未就绪，稍后可进入漫游");return;}
   const selected=document.querySelector('input[name="walkDoor"]:checked');
   const doorIndex=selected?Number(selected.value):0;
   const doorCenters=originalLeftDoors().map(door=>door.c);
@@ -967,16 +971,152 @@ function exitWalkthrough(){
   dragState=null;
 }
 
-async function loadEmbeddedCAD(){
+
+const cadStates={steering:"pending",suspension:"pending"};
+const cadAssetCache="labspace-public-cad-v1";
+let cadAssetPromise=null,cadAssetSource="pending",cadCacheState="not-started";
+let firstSceneFrame=0,cadReadyAt=0,lazyStarted=false;
+const cadNames={steering:"转向台架",suspension:"悬架台架"};
+function cadModelsReady(){return cadStates.steering==="ready"&&cadStates.suspension==="ready";}
+function cadObjectReady(o){return o.type==="rig"?cadStates.steering==="ready":o.type==="suspension"?cadStates.suspension==="ready":true;}
+function cadStateLabel(state){return ({pending:"等待",loading:"加载中",loaded:"准备显示",ready:"已就绪",error:"加载失败"})[state]||"等待";}
+function refreshCADStatus(){
+  const ready=cadModelsReady(),boot=$("#uiBoot"),message=$("#uiBootMessage"),retry=$("#uiBootRetry"),walk=$("#walkthroughBtn");
+  if(ready&&!cadReadyAt)cadReadyAt=performance.now();
+  if(boot)boot.hidden=ready;
+  if(message)message.textContent="转向 "+cadStateLabel(cadStates.steering)+" · 悬架 "+cadStateLabel(cadStates.suspension);
+  if(retry)retry.hidden=!Object.values(cadStates).includes("error");
+  const readyChip=$("#uiModelsReady");if(readyChip)readyChip.hidden=!ready;
+  if(walk){walk.disabled=!ready;walk.title=ready?"第一人称漫游":"精细台架碰撞模型就绪后开放漫游";}
+}
+function setCADState(kind,state){if(cadStates[kind]===state)return;cadStates[kind]=state;if(state!=="ready")cadReadyAt=0;refreshCADStatus();}
+function updateCADMarkers(){
+  for(const [kind,id] of [["steering","cadMarkerSteering"],["suspension","cadMarkerSuspension"]]){
+    const marker=$("#"+id);if(!marker)continue;
+    const state=cadStates[kind];
+    if(state==="ready"){marker.hidden=true;continue;}
+    const type=kind==="steering"?"rig":"suspension";
+    const o=objects.find(x=>x.type===type&&isObjectEffectivelyVisible(x));
+    if(!o||walkMode){marker.hidden=true;continue;}
+    const pt=projectOverlayPoint(localPos(o,0,o.h*.80,0));
+    const rect=canvas.getBoundingClientRect();
+    if(!pt||pt.x<28||pt.y<65||pt.x>rect.width-28||pt.y>rect.height-45){marker.hidden=true;continue;}
+    marker.hidden=false;marker.textContent=cadNames[kind]+" · "+cadStateLabel(state);
+    marker.style.left=Math.round(pt.x)+"px";marker.style.top=Math.round(pt.y)+"px";
+  }
+}
+function markCADRendered(){
+  if(cadStates.steering==="loaded"&&cadModel?.drawables?.length===544)setCADState("steering","ready");
+  if(cadStates.suspension==="loaded"&&suspensionCadModel?.drawables?.length===88)setCADState("suspension","ready");
+}
+const yieldScene=()=>new Promise(resolve=>setTimeout(resolve,0));
+const nativeLittleEndian=new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
+async function decodeCADGzip(encoded){
+  if(typeof encoded!=="string"||!encoded.length)throw new Error("原始模型资源缺失");
+  if(typeof DecompressionStream!=="function")throw new Error("当前浏览器不支持模型解压，请更新 Chrome 或 Edge");
+  const padding=encoded.endsWith("==")?2:encoded.endsWith("=")?1:0;
+  const compressed=new Uint8Array(encoded.length/4*3-padding);
+  const chunk=512*1024;let pos=0;
+  for(let i=0;i<encoded.length;i+=chunk){
+    const part=atob(encoded.slice(i,i+chunk));
+    for(let j=0;j<part.length;j++)compressed[pos++]=part.charCodeAt(j);
+    if((i/chunk)%2===1)await yieldScene();
+  }
+  return new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+function loadClassicAsset(src,timeout=120000){
+  return new Promise((resolve,reject)=>{
+    const tag=document.createElement("script");tag.async=true;let settled=false;
+    const finish=(err)=>{if(settled)return;settled=true;clearTimeout(timer);tag.remove();err?reject(err):resolve();};
+    const timer=setTimeout(()=>finish(new Error("静态模型资源加载超时")),timeout);
+    tag.onload=()=>finish();tag.onerror=()=>finish(new Error("静态资源加载失败"));
+    tag.src=src;document.head.appendChild(tag);
+  });
+}
+// Persistent cache for exactly one content-addressed public CAD file. No page, API, account or photo response is stored.
+async function loadCADPayload(){
+  if(window.LABSPACE_CAD?.steering&&window.LABSPACE_CAD?.suspension)return window.LABSPACE_CAD;
+  if(cadAssetPromise)return cadAssetPromise;
+  cadAssetPromise=(async()=>{
+    const meta=document.querySelector('meta[name="labspace-cad-source"]');
+    if(!meta)throw new Error("原模型资源配置缺失");
+    const url=new URL(meta.content,location.href);
+    const sameOrigin=url.origin===location.origin&&url.pathname.endsWith("/assets/cad-payloads.js");
+    if(location.protocol==="file:"||!sameOrigin||!window.isSecureContext||!globalThis.crypto?.subtle){
+      cadAssetSource=location.protocol==="file:"?"file-script":"direct-script";
+      await loadClassicAsset(url.href);
+    }else{
+      const expected=meta.dataset.sha256;
+      if(!/^[a-f0-9]{64}$/.test(expected)||url.searchParams.get("v")!==expected.slice(0,12))throw new Error("原模型版本校验配置异常");
+      const matches=async bytes=>{
+        const digest=await crypto.subtle.digest("SHA-256",bytes);
+        return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,"0")).join("")===expected;
+      };
+      let cache=null,bytes=null;
+      try{if(window.caches)cache=await caches.open(cadAssetCache);}catch{}
+      if(cache){
+        try{
+          const previous=await cache.match(url.href);
+          if(previous){const data=await previous.arrayBuffer();if(await matches(data)){bytes=data;cadAssetSource="cache-storage";cadCacheState="hit";}else await cache.delete(url.href);}
+        }catch{}
+      }
+      if(!bytes){
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),120000);
+        try{
+          let response=await fetch(url.href,{cache:"force-cache",credentials:"omit",signal:controller.signal});
+          if(!response.ok)throw new Error("原模型下载失败（"+response.status+"）");
+          bytes=await response.arrayBuffer();
+          if(!await matches(bytes)){
+            response=await fetch(url.href,{cache:"reload",credentials:"omit",signal:controller.signal});
+            if(!response.ok)throw new Error("原模型版本下载失败（"+response.status+"）");
+            bytes=await response.arrayBuffer();
+            if(!await matches(bytes))throw new Error("原模型资源版本不匹配，请刷新后重试");
+          }
+          cadAssetSource="network-or-http-cache";
+        }finally{clearTimeout(timer);}
+        if(cache){
+          cadCacheState="saving";
+          cache.put(url.href,new Response(bytes,{headers:{"Content-Type":"application/javascript"}})).then(async()=>{
+            cadCacheState="stored";
+            for(const key of await cache.keys()){
+              const u=new URL(key.url);if(u.origin===url.origin&&u.pathname===url.pathname&&u.href!==url.href)await cache.delete(key);
+            }
+          }).catch(()=>{cadCacheState="unavailable";});
+        }else cadCacheState="unavailable";
+      }
+      const blob=URL.createObjectURL(new Blob([bytes],{type:"application/javascript"}));
+      try{await loadClassicAsset(blob);}
+      finally{URL.revokeObjectURL(blob);}
+    }
+    if(!window.LABSPACE_CAD?.steering||!window.LABSPACE_CAD?.suspension)throw new Error("精细模型数据不完整");
+    return window.LABSPACE_CAD;
+  })().catch(err=>{cadAssetPromise=null;throw err;});
+  return cadAssetPromise;
+}
+async function startCADLoad(){
+  const needed=Object.keys(cadStates).filter(k=>cadStates[k]==="pending"||cadStates[k]==="error");
+  if(!needed.length)return;
+  for(const k of needed)setCADState(k,"loading");
+  let payload;
+  try{payload=await loadCADPayload();}
+  catch(err){console.warn("原模型资源暂未加载:",err.message);for(const k of needed)setCADState(k,"error");return;}
+  if(needed.includes("steering"))void loadEmbeddedCAD(payload.steering);
+  if(needed.includes("suspension"))void loadEmbeddedSuspensionCAD(payload.suspension);
+}
+function startLazyAssets(){
+  if(lazyStarted)return;lazyStarted=true;
+  void startCADLoad();
+  const meta=document.querySelector('meta[name="labspace-pbr-source"]');
+  if(meta)void loadClassicAsset(meta.content).catch(()=>window.__LABSPACE_USE_ENGINEERING__?.("写实渲染资源暂不可用"));
+}
+window.labspaceStartup=Object.freeze({status:()=>({firstFrame:firstSceneFrame,readyAt:cadReadyAt,steering:cadStates.steering,suspension:cadStates.suspension,assetSource:cadAssetSource,cache:cadCacheState})});
+
+async function loadEmbeddedCAD(encoded){
+  const allocated=[];
   const status=$("#cadStatus");
   try{
     if(status)status.textContent="正在解压 SolidWorks 装配体…";
-    if(typeof DecompressionStream!=="function")throw new Error("浏览器不支持 gzip 解压，请更新 Chrome 或 Edge。");
-    const binary=atob(CAD_GLB_GZIP_B64);
-    const compressed=new Uint8Array(binary.length);
-    for(let i=0;i<binary.length;i++)compressed[i]=binary.charCodeAt(i);
-    const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const glb=await new Response(stream).arrayBuffer();
+    const glb=await decodeCADGzip(encoded);await yieldScene();
     const dv=new DataView(glb);
     if(dv.byteLength<28||dv.getUint32(0,true)!==0x46546c67)throw new Error("CAD 数据头校验失败");
     if(dv.getUint32(4,true)!==2)throw new Error("不支持的 GLB 版本");
@@ -998,13 +1138,14 @@ async function loadEmbeddedCAD(){
       const target=view.target===34963?gl.ELEMENT_ARRAY_BUFFER:gl.ARRAY_BUFFER;
       const buffer=gl.createBuffer();
       if(!buffer)throw new Error("WebGL 无法分配 CAD 缓冲区");
-      gl.bindBuffer(target,buffer);
+      allocated.push(buffer);gl.bindBuffer(target,buffer);
       gl.bufferData(target,binData.subarray(start,end),gl.STATIC_DRAW);
       return {buffer,target,byteStride:view.byteStride||0};
     });
 
-    const drawables=[];
-    function visit(nodeIndex,parentMatrix){
+    const drawables=[];let lastYield=performance.now();
+    async function visit(nodeIndex,parentMatrix){
+      if(performance.now()-lastYield>12){await yieldScene();lastYield=performance.now();}
       const node=gltf.nodes[nodeIndex];
       if(!node)throw new Error("CAD 装配节点索引无效");
       const world=mul(parentMatrix,gltfNodeMatrix(node));
@@ -1039,32 +1180,26 @@ async function loadEmbeddedCAD(){
           });
         }
       }
-      (node.children||[]).forEach(child=>visit(child,world));
+      for(const child of (node.children||[]))await visit(child,world);
     }
     const sceneIndex=gltf.scene||0;
     const roots=(gltf.scenes[sceneIndex]||{}).nodes||[];
-    roots.forEach(root=>visit(root,identity()));
-    if(!drawables.length)throw new Error("CAD 装配体没有可绘制网格");
+    for(const root of roots)await visit(root,identity());
+    if(drawables.length!==544)throw new Error("转向 STEP 原始网格数量不正确："+drawables.length);
     cadModel={viewBuffers,drawables,collisionParts:buildCADCollisionParts(drawables,CAD_SIZE,CAD_CENTER)};
-    cadRenderChecked=false;
+    cadRenderChecked=false;walkCollisionCache=new WeakMap();setCADState("steering","loaded");
     if(status)status.textContent="SolidWorks 已载入 · "+drawables.length+" 个零件网格";
     console.info("SolidWorks CAD loaded:",drawables.length,"mesh instances");
   }catch(err){
-    console.error("CAD load failed:",err);
-    cadModel=null;
-    if(status)status.textContent="CAD 载入失败，当前显示结构示意";
-    showToast("CAD 载入失败："+err.message);
+    console.warn("转向原模型加载失败:",err.message);for(const buffer of allocated)gl.deleteBuffer(buffer);
+    cadModel=null;setCADState("steering","error");if(status)status.textContent="转向原模型加载失败";
   }
 }
 
-async function loadEmbeddedSuspensionCAD(){
+async function loadEmbeddedSuspensionCAD(encoded){
+  const allocated=[];
   try{
-    if(typeof DecompressionStream!=="function")throw new Error("浏览器不支持 gzip 解压，请更新 Chrome 或 Edge。");
-    const binary=atob(SUSPENSION_GLB_GZIP_B64);
-    const compressed=new Uint8Array(binary.length);
-    for(let i=0;i<binary.length;i++)compressed[i]=binary.charCodeAt(i);
-    const stream=new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const glb=await new Response(stream).arrayBuffer();
+    const glb=await decodeCADGzip(encoded);await yieldScene();
     const dv=new DataView(glb);
     if(dv.byteLength<28||dv.getUint32(0,true)!==0x46546c67)throw new Error("悬架 CAD 数据头校验失败");
     if(dv.getUint32(4,true)!==2)throw new Error("悬架 CAD GLB 版本不受支持");
@@ -1089,12 +1224,13 @@ async function loadEmbeddedSuspensionCAD(){
       const target=(view.target===34963||suspensionIndexViews.has(index))?gl.ELEMENT_ARRAY_BUFFER:gl.ARRAY_BUFFER;
       const buffer=gl.createBuffer();
       if(!buffer)throw new Error("WebGL 无法分配悬架 CAD 缓冲区");
-      gl.bindBuffer(target,buffer);
+      allocated.push(buffer);gl.bindBuffer(target,buffer);
       gl.bufferData(target,binData.subarray(start,end),gl.STATIC_DRAW);
       return {buffer,target,byteStride:view.byteStride||0};
     });
-    const drawables=[];
-    function visit(nodeIndex,parentMatrix){
+    const drawables=[];let lastYield=performance.now();
+    async function visit(nodeIndex,parentMatrix){
+      if(performance.now()-lastYield>12){await yieldScene();lastYield=performance.now();}
       const node=gltf.nodes[nodeIndex];
       if(!node)throw new Error("悬架 CAD 装配节点索引无效");
       const world=mul(parentMatrix,gltfNodeMatrix(node));
@@ -1129,32 +1265,34 @@ async function loadEmbeddedSuspensionCAD(){
           });
         }
       }
-      (node.children||[]).forEach(child=>visit(child,world));
+      for(const child of (node.children||[]))await visit(child,world);
     }
     const sceneIndex=gltf.scene||0;
     const roots=(gltf.scenes[sceneIndex]||{}).nodes||[];
-    roots.forEach(root=>visit(root,identity()));
+    for(const root of roots)await visit(root,identity());
     if(!drawables.length)throw new Error("悬架 STEP 装配体没有可绘制网格");
     if(drawables.length!==88)throw new Error("悬架 STEP 模型版本不正确：预期88个零件网格，实际"+drawables.length+"个");
     suspensionCadModel={viewBuffers,drawables,collisionParts:buildCADCollisionParts(drawables,SUSPENSION_CAD_SIZE,SUSPENSION_CAD_CENTER)};
-    suspensionCadRenderChecked=false;
+    suspensionCadRenderChecked=false;walkCollisionCache=new WeakMap();setCADState("suspension","loaded");
     console.info("Suspension STEP CAD loaded:",drawables.length,"part meshes; hydraulic cylinders: 7; mechanical connectors: 12; revision:",SUSPENSION_CAD_REVISION);
     if($("#cadStatus"))$("#cadStatus").textContent="悬架 STEP 已载入：7套液压缸 + 连接导向件 · 88个零件网格";
-    showToast("悬架 STEP 已更新：7套液压缸及缸间连接件 · 88个零件网格");
   }catch(err){
-    console.error("Suspension STEP CAD load failed:",err);
-    suspensionCadModel=null;
-    showToast("悬架 STEP 模型载入失败："+err.message);
+    console.warn("悬架原模型加载失败:",err.message);for(const buffer of allocated)gl.deleteBuffer(buffer);
+    suspensionCadModel=null;setCADState("suspension","error");
   }
 }
 
+function invalidateCAD(kind){
+  const model=kind==="suspension"?suspensionCadModel:cadModel;
+  for(const view of model?.viewBuffers||[])gl.deleteBuffer(view.buffer);
+  if(kind==="suspension")suspensionCadModel=null;else cadModel=null;
+  walkCollisionCache=new WeakMap();setCADState(kind,"error");
+  if(walkMode)exitWalkthrough();
+}
 function drawCADObject(o,modelOverride=null){
   const isSuspension=!!modelOverride;
   const activeModel=modelOverride||cadModel;
-  if(!activeModel){
-    if(!isSuspension)drawSteeringRigFallback(o);
-    return;
-  }
+  if(!activeModel)return; // Never present the old schematic as a complete original model.
   const modelSize=isSuspension?SUSPENSION_CAD_SIZE:CAD_SIZE;
   const modelCenter=isSuspension?SUSPENSION_CAD_CENTER:CAD_CENTER;
   const renderChecked=isSuspension?suspensionCadRenderChecked:cadRenderChecked;
@@ -1195,26 +1333,14 @@ function drawCADObject(o,modelOverride=null){
       else cadRenderChecked=true;
       if(firstError!==gl.NO_ERROR){
         console.error(isSuspension?"Suspension CAD WebGL draw error:":"Steering CAD WebGL draw error:",firstError);
-        if(isSuspension){
-          suspensionCadModel=null;
-          showToast("悬架 STEP 模型绘制失败（WebGL 0x"+firstError.toString(16)+"），已停止旧模型回退");
-        }else cadModel=null;
-        if(!isSuspension){
-          if($("#cadStatus"))$("#cadStatus").textContent="CAD 绘制异常 0x"+firstError.toString(16)+"，显示结构示意";
-          drawSteeringRigFallback(o);
-        }
+        invalidateCAD(isSuspension?"suspension":"steering");if($("#cadStatus"))$("#cadStatus").textContent="原模型绘制异常，可重试";
       }else if(!isSuspension&&$("#cadStatus")){
         $("#cadStatus").textContent="SolidWorks 模型显示正常 · "+activeModel.drawables.length+" 个网格";
       }
     }
   }catch(err){
     console.error(isSuspension?"Suspension CAD draw failed:":"Steering CAD draw failed:",err);
-    if(isSuspension){
-      suspensionCadModel=null;
-      showToast("悬架 STEP 模型绘制失败："+err.message);
-    }else cadModel=null;
-    if($("#cadStatus"))$("#cadStatus").textContent=isSuspension?"悬架 STEP 绘制失败":"CAD 绘制失败，当前显示结构示意";
-    if(!isSuspension)drawSteeringRigFallback(o);
+    invalidateCAD(isSuspension?"suspension":"steering");if($("#cadStatus"))$("#cadStatus").textContent="原模型绘制失败，可重试";
   }
 }
 function createDefaultPumpModel(o){
@@ -3909,10 +4035,10 @@ function drawSceneFrame(){
       shading?.setScope?.(o.type);
       try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){
         console.error("Object render failed:",o.id,e);
-        if(o.type==="rig")drawSteeringRigFallback(o);
+        if(o.type==="rig")invalidateCAD("steering");else if(o.type==="suspension")invalidateCAD("suspension");
       }
       if(!walkMode){
-        try{drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers&&labLayoutEditing())drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
+        try{if(cadObjectReady(o))drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers&&labLayoutEditing())drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
       }
     });
     if(!walkMode)drawDimensionOverlay();
@@ -3932,6 +4058,7 @@ function render(now=0){
       drawSceneFrame();
     }
   }else drawSceneFrame();
+  if(!firstSceneFrame)firstSceneFrame=performance.now();markCADRendered();updateCADMarkers();
   requestAnimationFrame(render);
 }
 
@@ -3967,7 +4094,7 @@ function rayObject(ray,o){
 }
 function pickObject(ray){
   let best=null,bestT=Infinity;
-  for(const o of objects){if(!isObjectEffectivelyVisible(o))continue;const t=rayObject(ray,o);if(t!==null&&t<bestT){best=o;bestT=t}}
+  for(const o of objects){if(!isObjectEffectivelyVisible(o)||!cadObjectReady(o))continue;const t=rayObject(ray,o);if(t!==null&&t<bestT){best=o;bestT=t}}
   return best;
 }
 function updateSelectionUI(){
@@ -5082,7 +5209,10 @@ window.labspaceUI=Object.freeze({
     return uiMeasuredObjectId!==null;
   }
 });
-renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();
+renderList();renderInspector();renderZoneFocusUI();updateHistoryControls();refreshCADStatus();render();
+$("#uiBootRetry")?.addEventListener("click",()=>void startCADLoad());
+// Yield an actual paint and allow user input before downloading either large deferred resource.
+requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(startLazyAssets,0)));
 window.labspaceStatus=()=>({objects:objects.length,
   steeringMeshes:cadModel?.drawables?.length||0,
   suspensionMeshes:suspensionCadModel?.drawables?.length||0,

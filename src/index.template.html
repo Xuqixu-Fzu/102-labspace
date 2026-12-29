@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <meta name="labspace-cad-source" content="./assets/cad-payloads.js" data-sha256="CAD_PAYLOAD_SHA256">
+  <meta name="labspace-pbr-source" content="./assets/labspace-pbr-r160.js">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>102 实验室 ｜ 三维布局</title>
@@ -258,9 +260,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline-color:#a72
 #rackPurposeOverflow{background:#fcf8fdfa;color:#672a6f;border-color:#cba0d2;box-shadow:0 5px 20px #68297126}
 #rackPurposeOverflow .rack-overflow-head{background:#f4e9f6;color:#882e95;border-bottom-color:#e6cee9}
 #rackPurposeOverflow .rack-overflow-item{border-bottom-color:#ebdaee}
-.ui-boot{background:linear-gradient(135deg,#f3e8f4,#efe3f0);color:#6d3075}
-.ui-boot-message{background:var(--surface);border-color:#e1cbe5;box-shadow:0 6px 26px #672f6f23}
-.ui-boot-message strong{color:#6d2976}
+.view-top .ui-boot{background:var(--surface);color:#6d3075;border-color:#e1cbe5}
 .ui-detail-bar{background:linear-gradient(115deg,#f6ecf7,#f2e8f4);color:#6a2d72;border-bottom-color:#e8d1eb}
 .workspace #uiInspector{border-color:#e5cfe8}
 .modal-backdrop{background:#4a234f63}
@@ -386,7 +386,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
     <div class="top-spacer"></div>
     <button type="button" id="stockOpen" title="物资台账、借还与箱位定位"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7 12 2l9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 5l9 5"/></svg>物资管理</button>
 
-    <button class="btn" id="walkthroughBtn">第一人称漫游</button>
+    <button class="btn" id="walkthroughBtn" disabled title="精细台架碰撞模型就绪后开放漫游">第一人称漫游</button>
     <button class="btn" id="uiEditMode" type="button" aria-pressed="false">编辑布局</button>
     <details class="ui-file-menu" id="uiFileMenu">
       <summary class="btn primary">布局文件</summary>
@@ -472,14 +472,10 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         <div class="view-chip" id="roomSizeChip">尺寸读取中</div>
         <div class="view-chip" id="selectionChip">未选择对象</div><div id="cadStatus" hidden>原台架模型载入中</div>
         <div class="view-chip" id="uiModelsReady" title="转向 544、悬架 88 个原版网格" hidden>两套原模型已就绪</div>
+        <div class="view-chip ui-boot" id="uiBoot" role="status" aria-live="polite"><span id="uiBootMessage">精细台架后台加载中</span><button type="button" class="btn" id="uiBootRetry" hidden>重试</button></div>
       </div>
-      <div class="ui-boot" id="uiBoot" role="status" aria-live="polite">
-        <div class="ui-boot-message">
-          <strong>正在载入原台架模型</strong>
-          <span id="uiBootMessage">转向、悬架精细模型会自动显示。</span>
-          <button type="button" class="btn" id="uiBootRetry" hidden>重新载入</button>
-        </div>
-      </div>
+      <div id="cadMarkerSteering" class="cad-model-loading" aria-hidden="true" hidden>转向台架 · 加载中</div>
+      <div id="cadMarkerSuspension" class="cad-model-loading" aria-hidden="true" hidden>悬架台架 · 加载中</div>
       <div class="viewport-tools" aria-label="视图工具">
         <button class="active" data-view="door" title="前侧视角">前侧</button>
         <button data-view="3d" title="三维视角">三维</button>
@@ -570,13 +566,11 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 
 <div class="toast" id="toast"></div>
 
-<script defer src="./assets/cad-payloads.js"></script>
 <script defer src="./src/layout-data.js"></script>
 <script defer src="./src/boxes.js"></script>
 <script defer src="./movement-assets/deployment-config.js"></script>
 <script defer src="./assets/honour-photo-atlas.js"></script>
 <script defer src="./src/labspace.js"></script>
-<script defer src="./assets/labspace-pbr-r160.js"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */
 document.addEventListener("DOMContentLoaded", () => {
@@ -838,29 +832,6 @@ document.addEventListener("DOMContentLoaded", () => {
       details(false, true);
     }
   });
-  const started = performance.now();
-  const retry = document.getElementById("uiBootRetry");
-  retry.addEventListener("click", () => location.reload());
-  function waitForOriginalModels() {
-    const state = window.labspaceStatus?.();
-    const modelsReady = state?.steeringMeshes === 544 && state?.suspensionMeshes === 88;
-    const elapsed = performance.now() - started;
-    if (modelsReady && (window.__LABSPACE_GET_REALISTIC_MODE__?.() || elapsed > 4500)) {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        const toast = document.getElementById("toast");
-        if (toast?.textContent.startsWith("悬架 STEP 已更新：")) toast.classList.remove("show");
-        get("uiModelsReady").hidden = false;
-        boot.hidden = true;
-      }));
-      return;
-    }
-    if (elapsed > 15000 && retry.hidden) {
-      document.getElementById("uiBootMessage").textContent = "载入时间较长。可以继续等待，或重新载入页面。";
-      retry.hidden = false;
-    }
-    setTimeout(waitForOriginalModels, elapsed > 15000 ? 500 : 90);
-  }
-  waitForOriginalModels();
 }, {once: true});
 </script>
 <dialog id="stockWindow" aria-label="物资管理"></dialog>

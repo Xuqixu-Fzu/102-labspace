@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import {createServer} from 'node:http';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const mod=process.env.LABSPACE_PLAYWRIGHT;
 const { chromium }=await import(mod?pathToFileURL(mod).href:'playwright');
@@ -23,6 +24,85 @@ const ready=async page=>{
    null,{timeout:45000});
  await page.locator('#uiBoot').waitFor({state:'hidden',timeout:12000});
 };
+
+async function verifyProgressiveStartup(browser){
+ const names=['index.html','src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','assets/honour-photo-atlas.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+ const files=new Map();for(const n of names)files.set(n,await readFile(new URL('../'+n,import.meta.url)));
+ let cadRequests=0,failCAD=false,failPBR=false;
+ const server=createServer((req,res)=>{
+  const u=new URL(req.url,'http://127.0.0.1'),prefix='/102-labspace/';
+  if(req.method!=='GET'||!u.pathname.startsWith(prefix)){res.writeHead(404).end();return;}
+  const n=decodeURIComponent(u.pathname.slice(prefix.length))||'index.html',data=files.get(n);
+  if(!data){res.writeHead(404).end();return;}
+  const type=n.endsWith('.html')?'text/html; charset=utf-8':n.endsWith('.css')?'text/css':n.endsWith('.png')?'image/png':'application/javascript; charset=utf-8';
+  if(n==='assets/cad-payloads.js'){
+   cadRequests++;
+   if(failCAD){failCAD=false;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
+   res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store'});
+   let i=0,timer;
+   const next=()=>{if(res.destroyed)return;const end=Math.min(i+1024*1024,data.length);res.write(data.subarray(i,end));i=end;if(i===data.length)res.end();else timer=setTimeout(next,85);};
+   timer=setTimeout(next,2400);res.on('close',()=>clearTimeout(timer));return;
+  }
+  if(n==='assets/labspace-pbr-r160.js'&&failPBR){failPBR=false;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
+  res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'no-store'}).end(data);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/102-labspace/';
+ const contexts=[],errors=[];let result;
+ const open=async mobile=>{
+  const c=await browser.newContext({viewport:mobile?{width:390,height:844}:{width:1500,height:950},isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?3:1});contexts.push(c);
+  await c.route('**/*',r=>{const u=new URL(r.request().url());return u.origin===origin||u.protocol==='blob:'||u.protocol==='data:'?r.continue():r.abort();});
+  return c;
+ };
+ const pageOf=async c=>{const p=await c.newPage();p.on('pageerror',e=>errors.push(String(e)));return p;};
+ const now=p=>p.evaluate(()=>Math.round(performance.now()));
+ try{
+  const c=await open(false),p=await pageOf(c);
+  await p.goto(url,{waitUntil:'domcontentloaded'});
+  await p.waitForFunction(()=>labspaceStartup.status().firstFrame>0);
+  assert.equal(await p.locator('#uiBoot').evaluate(e=>getComputedStyle(e).pointerEvents),'none');
+  assert(await p.locator('#walkthroughBtn').isDisabled());
+  await p.locator('[data-view="3d"]').click();
+  const rect=await p.locator('#scene').boundingBox();await p.mouse.move(rect.x+rect.width*.5,rect.y+rect.height*.55);await p.mouse.wheel(0,-120);
+  await p.waitForFunction(()=>labStock.viewState().camera.distance<14.19);
+  const interactive=await now(p),early=await p.evaluate(()=>({startup:labspaceStartup.status(),state:labspaceStatus(),camera:labStock.viewState().camera}));
+  assert.equal(early.state.objects,15);assert(early.state.steeringMeshes===0&&early.state.suspensionMeshes===0);
+  const chip=await p.locator('#uiBoot').boundingBox();assert(chip&&chip.height<75);
+  const marker=await p.locator('#cadMarkerSteering').boundingBox();
+  if(marker){await p.mouse.click(marker.x+marker.width*.5,marker.y+marker.height*.5);const selected=await p.evaluate(()=>labStock.viewState().selectedId);assert(!['steering-rig','suspension-rig'].includes(selected));}
+  await p.locator('#scene').screenshot({path:fileURLToPath(new URL('startup-first-frame.png',qa))});
+  await ready(p);await p.waitForFunction(()=>labspaceStartup.status().readyAt>0&&window.__LABSPACE_GET_REALISTIC_MODE__?.());
+  const complete=await p.evaluate(()=>({startup:labspaceStartup.status(),camera:labStock.viewState().camera}));assert.deepEqual(complete.camera,early.camera);
+  assert(await p.locator('#walkthroughBtn').isEnabled());
+  await p.waitForFunction(()=>labspaceStartup.status().cache==='stored');
+  const keys=await p.evaluate(async()=>{const c=await caches.open('labspace-public-cad-v1');return(await c.keys()).map(x=>x.url)});
+  assert.equal(keys.length,1);assert(keys[0].includes('/assets/cad-payloads.js?v='));
+  await p.locator('#threeScene').screenshot({path:fileURLToPath(new URL('startup-original-models.png',qa))});
+  await p.close();
+  const before=cadRequests,w=await pageOf(c);await w.goto(url,{waitUntil:'domcontentloaded'});await w.waitForFunction(()=>labspaceStartup.status().firstFrame>0);
+  await w.locator('[data-view="3d"]').click();const warmInteractive=await now(w);await ready(w);const warm=await w.evaluate(()=>labspaceStartup.status());
+  assert.equal(warm.assetSource,'cache-storage');assert.equal(cadRequests,before);
+  await w.evaluate(async()=>{const c=await caches.open('labspace-public-cad-v1'),k=(await c.keys())[0];await c.put(k,new Response('corrupt cache bytes'));});await w.close();
+  const prior=cadRequests,q=await pageOf(c);await q.goto(url,{waitUntil:'domcontentloaded'});await ready(q);await q.waitForFunction(()=>labspaceStartup.status().cache==='stored');
+  assert.equal(cadRequests,prior+1);await c.close();
+  const fctx=await open(true),f=await pageOf(fctx);failCAD=true;failPBR=true;
+  await f.goto(url,{waitUntil:'domcontentloaded'});
+  await f.waitForFunction(()=>labspaceStartup.status().steering==='error'&&labspaceStartup.status().suspension==='error');
+  assert(await f.locator('#uiBootRetry').isVisible());assert(await f.locator('#walkthroughBtn').isDisabled());
+  await f.locator('[data-view="3d"]').click();assert(await f.locator('[data-view="3d"]').evaluate(e=>e.classList.contains('active')));
+  await f.locator('#scene').screenshot({path:fileURLToPath(new URL('startup-error-mobile.png',qa))});
+  const failedCount=cadRequests;await f.locator('#uiBootRetry').click();await ready(f);
+  assert.equal(cadRequests,failedCount+1);assert(await f.locator('#walkthroughBtn').isEnabled());
+  assert.equal(await f.evaluate(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()),false);
+  assert.equal(await f.evaluate(()=>document.documentElement.scrollWidth),390);assert.deepEqual(errors,[]);
+  result={cold:{firstFrame:Math.round(early.startup.firstFrame),interactive,complete:Math.round(complete.startup.readyAt)},warm:{firstFrame:Math.round(warm.firstFrame),interactive:warmInteractive,complete:Math.round(warm.readyAt),additionalCADRequests:0},cacheOnlyPublicCAD:true,cacheIntegrityRecovery:true,retry:true,mobileEngineeringFallback:true,errors};
+ }finally{
+  for(const c of contexts)await c.close().catch(()=>{});
+  await new Promise(resolve=>server.close(resolve));
+ }
+ return result;
+}
+
 const horizontalFit=async(page,selector)=>{
  const b=await page.locator(selector).boundingBox();
  assert(b&&b.x>=-1&&b.x+b.width<=page.viewportSize().width+1,selector+' exceeds the viewport');
@@ -346,7 +426,8 @@ try {
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
- const report={status,gl,narrow,external,errors,walkthroughQA,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
+ const progressiveStartup=await verifyProgressiveStartup(browser);
+ const report={status,gl,narrow,external,errors,walkthroughQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {

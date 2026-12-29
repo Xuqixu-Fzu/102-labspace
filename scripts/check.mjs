@@ -112,13 +112,25 @@ for(const [newCode,oldCode] of lightingMetadata){
  if(approvedLightingCore.split(newCode).length!==2)throw Error('Expected approved lighting-only metadata: '+newCode);
  approvedLightingCore=approvedLightingCore.replace(newCode,oldCode);
 }
+const startupMetadata=[
+ ['        if(o.type==="rig")invalidateCAD("steering");else if(o.type==="suspension")invalidateCAD("suspension");','        if(o.type==="rig")drawSteeringRigFallback(o);'],
+ ['try{if(cadObjectReady(o))drawFrontMarker(o);if(selectedIds.includes(o.id))','try{drawFrontMarker(o);if(selectedIds.includes(o.id))'],
+ ['  if(!firstSceneFrame)firstSceneFrame=performance.now();markCADRendered();updateCADMarkers();\n',''],
+ ['for(const o of objects){if(!isObjectEffectivelyVisible(o)||!cadObjectReady(o))continue;const t=rayObject(ray,o);','for(const o of objects){if(!isObjectEffectivelyVisible(o))continue;const t=rayObject(ray,o);']
+];
+for(const [newCode,oldCode] of startupMetadata){
+ if(approvedLightingCore.split(newCode).length!==2)throw Error('Expected approved startup-only change: '+newCode);
+ approvedLightingCore=approvedLightingCore.replace(newCode,oldCode);
+}
 const protectedCore=approvedLightingCore.replace(decorPattern,'')
  .replace('drawStorageWallFixtures();drawHonourCorner();','drawStorageWallFixtures();')
  .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');
 // Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.
 const regions=[
- ["// ---------- Embedded SolidWorks","function walkPointBlocked(","43f99b5e203f32c0b9e67ac43b80befa0e3504bd1039324e977bc7abadd959ab",false],
- ["async function loadEmbeddedCAD()","// Storage display only:","142f09e29ae017f2f3676086ac6bbc43bb317341006de18bedc9908fff1b9041",false],
+ ["// ---------- Embedded SolidWorks","function gltfThreeGeometryData(","b98648b99993703d5434dae1a306b68b12750fd440ca56a4180fa1d65404623a",false],
+ ["function transformedBoxBounds(","function walkPointBlocked(","d5ea9ab6a70f7e42ccd524249b5e49e427200092ad19969c9ae4e4da53e2ac89",false],
+ ["  const modelSize=isSuspension?SUSPENSION_CAD_SIZE:CAD_SIZE;","      if(firstError!==gl.NO_ERROR){","18d13baf368c456bf40b78a35d7d89301389a77a8221b8cf8dbf3e4c3048f260",false],
+ ["function createDefaultPumpModel(o){","// Storage display only:","7dd78307d775e652eb6d3920ee1ea40f2d127c333cff773d802a842b5af940fc",false],
  ["// New pump-side storage geometry.","function renderObject(o){","c8527fd60e4487cd148e087937b8178815293e0e6c4b6754b06277275e48342f",false],
  ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","25f018a1d129cb4b90fde203a91269b9b1c68bb90f44f629314847b23f7a2d06",false],
  ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","711ba2e59c349c37c12959ea00636b541ab4cd59455c1ef9ea7145c0ad803b4b",false],
@@ -140,7 +152,7 @@ for(const [start,end,sha,overlay] of regions) {
 }
 if(!core.includes('let viewMode = "door";') ||
    !core.includes('let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};') ||
-   !core.includes('loadEmbeddedCAD();loadEmbeddedSuspensionCAD();render();'))
+   (!core.includes('refreshCADStatus();render();')||!core.includes('requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(startLazyAssets,0)))')))
  throw new Error('Original front view and automatic CAD startup must be preserved.');
 const blocked=/(?:data:image\/|(?:https?|file):\/\/|[A-Z]:\\|(?:ASIA|AKIA)[A-Z0-9]{16}|课题组|门禁|总装配体--商家版|最新转悬台架)/i;
 for (const p of ['index.html','src/labspace.css','src/labspace.js','src/layout-data.js','src/pbr-renderer.js']) {
@@ -190,7 +202,7 @@ const movementForm=await read('movement-assets/form.js'),movementDing=await read
 if(!movementForm.includes("credentials:'omit'")||!movementDing.includes('/api/dingtalk/session')||!movementDing.includes('tag.integrity='))throw Error('Registration authorization boundary changed');
 if(/(?:localStorage|sessionStorage)\.setItem|(?:client_secret|ClientSecret)\s*[:=]/.test(movementForm+'\n'+movementDing))throw Error('Private registration credential exposure');
 const html=await read('index.html');
-const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','assets/honour-photo-atlas.js','src/labspace.js','assets/labspace-pbr-r160.js'];
+const expectedRuntime=['src/labspace.css','assets/lab102-team-brand.png','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','assets/honour-photo-atlas.js','src/labspace.js'];
 const seenRuntime=[];
 for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
  if (!m[1].startsWith('./')) throw new Error('Site asset must be relative: '+m[1]);
@@ -198,9 +210,14 @@ for (const m of html.matchAll(/\s(?:src|href)="([^"]+)"/g)) {
  if (!key || key!==digest(await readFile(url)).slice(0,12)) throw new Error('Missing/stale runtime digest: '+m[1]);
  seenRuntime.push(m[1].split('?')[0].slice(2));
 }
-if (JSON.stringify(seenRuntime)!==JSON.stringify(expectedRuntime) ||
-    !/<script defer src="\.\/assets\/cad-payloads\.js\?v=[a-f0-9]{12}"><\/script>/.test(html))
- throw new Error('Original CAD must load on entry before the original renderer, without a click.');
+if(JSON.stringify(seenRuntime)!==JSON.stringify(expectedRuntime))throw Error('Original static scene runtime mismatch');
+const cadMeta=html.match(/<meta name="labspace-cad-source" content="([^"]+)" data-sha256="([a-f0-9]{64})">/);
+const pbrMeta=html.match(/<meta name="labspace-pbr-source" content="([^"]+)">/);
+if(!cadMeta||!pbrMeta)throw Error('Missing non-blocking original CAD/PBR resource');
+for(const [m,name] of [[cadMeta,'assets/cad-payloads.js'],[pbrMeta,'assets/labspace-pbr-r160.js']]){
+ const u=new URL(m[1],root),sha=digest(await readFile(new URL(name,root)));
+ if(m[1]!=='./'+name+'?v='+sha.slice(0,12)||u.searchParams.get('v')!==sha.slice(0,12)||(m===cadMeta&&m[2]!==sha))throw Error('Incorrect versioned deferred asset '+name);
+}
 const git=spawnSync('git',['ls-files','-c','-o','-z','--exclude-standard'],{cwd:fileURLToPath(root),encoding:'utf8'});
 if (git.status===0) {
  const listed=new Set(git.stdout.split('\0').filter(Boolean));

@@ -245,18 +245,10 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 }
 .view-top{z-index:6;pointer-events:none}
 .view-top .ui-scene-label{display:none}
-.ui-boot{
-  position:absolute;inset:0;z-index:33;display:grid;place-items:center;
-  background:#d8c5db;color:#5a3660;
-}
-.ui-boot[hidden],#uiBootRetry[hidden]{display:none!important}
-.ui-boot-message{
-  display:grid;gap:7px;justify-items:start;max-width:calc(100% - 32px);
-  padding:17px 19px;border-radius:12px;border:1px solid #d1bcd5;background:#f6f1f7;
-  box-shadow:0 6px 26px #4f335528
-}
-.ui-boot-message strong{font-size:15px}
-.ui-boot-message span{font-size:12px;line-height:1.5}
+.view-top .ui-boot{display:inline-flex;align-items:center;gap:4px;pointer-events:none;max-width:100%;font-size:11px;white-space:normal;line-height:1.3}
+.ui-boot[hidden],#uiBootRetry[hidden],.cad-model-loading[hidden]{display:none!important}
+#uiBootRetry{pointer-events:auto;padding:3px 7px;min-height:25px;font-size:11px;white-space:nowrap}
+.cad-model-loading{position:absolute;z-index:5;pointer-events:none;transform:translate(-50%,-50%);padding:5px 8px;font-size:11px;font-weight:600;line-height:1.3;white-space:nowrap;border-radius:7px;border:1px dashed #a5a9b3;background:rgba(251,250,252,.94);color:#6b5574;box-shadow:0 2px 8px #4239401a}
 .ui-detail-bar,#uiShowDetails{display:none}
 .app.walk-mode .ui-view-help{display:none}
 @media(max-width:960px){

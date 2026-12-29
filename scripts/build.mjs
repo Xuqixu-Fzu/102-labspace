@@ -5,6 +5,9 @@ const source = new URL('src/index.template.html', root);
 const target = new URL('index.html', root);
 const runtime = ['src/labspace.css','assets/lab102-team-brand.png','assets/cad-payloads.js','src/layout-data.js','src/boxes.js','movement-assets/deployment-config.js','assets/honour-photo-atlas.js','src/labspace.js','assets/labspace-pbr-r160.js'];
 let body = (await readFile(source, 'utf8')).trimEnd();
+const cadDigest=createHash('sha256').update(await readFile(new URL('assets/cad-payloads.js',root))).digest('hex');
+if(body.split('data-sha256="CAD_PAYLOAD_SHA256"').length!==2)throw Error('Missing CAD cache integrity digest');
+body=body.replace('data-sha256="CAD_PAYLOAD_SHA256"','data-sha256="'+cadDigest+'"');
 for (const path of runtime) {
   const marker = '"./'+path+'"';
   if (body.split(marker).length!==2) throw new Error('Missing or duplicated runtime reference: '+path);
