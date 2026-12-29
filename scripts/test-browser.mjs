@@ -136,12 +136,12 @@ try {
  // Display fixtures render through real entry point without adding any inventory objects.
  await page.evaluate(()=>{
    const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame,add=bridge.addMesh,scope=bridge.setScope;
-   let surfaces=[],panes=[],sky=[],trees=[],ground=[],electrical=[],electricalFaces=[],architecture=[],where="";
-   bridge.beginFrame=function(...args){surfaces=[];panes=[];sky=[];trees=[];ground=[];electrical=[];electricalFaces=[];architecture=[];return begin.apply(this,args)};
+   let surfaces=[],panes=[],sky=[],trees=[],ground=[],electrical=[],electricalFaces=[],cabinet=[],cabinetFaces=[],architecture=[],where="";
+   bridge.beginFrame=function(...args){surfaces=[];panes=[];sky=[];trees=[];ground=[];electrical=[];electricalFaces=[];cabinet=[];cabinetFaces=[];architecture=[];return begin.apply(this,args)};
    bridge.setScope=function(s){where=s;return scope.call(this,s)};
-   bridge.addSurface=function(art,m,alpha,kind){const item={pixels:[art.width,art.height],matrix:[...m]};if(kind==="window-backdrop")sky.push(item);else if(kind==="window-tree")trees.push(item);else if(kind==="wall-electrical-face")electricalFaces.push(item);else surfaces.push(item);return surface.call(this,art,m,alpha,kind)};
-   bridge.addMesh=function(src,m,color,tag){if(tag==="room-window-glass")panes.push([...m]);else if(tag==="window-landscape-ground")ground.push([...m]);else if(tag==="room-electrical-fixture")electrical.push([...m]);else if(where==="room")architecture.push({color,matrix:[...m]});return add.call(this,src,m,color,tag)};
-   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,trees,ground,electrical,electricalFaces,architecture};return render.call(this,state)};
+   bridge.addSurface=function(art,m,alpha,kind){const item={pixels:[art.width,art.height],matrix:[...m]};if(kind==="window-backdrop")sky.push(item);else if(kind==="window-tree")trees.push(item);else if(kind==="wall-electrical-face")electricalFaces.push(item);else if(kind==="wall-embedded-cabinet-face")cabinetFaces.push(item);else surfaces.push(item);return surface.call(this,art,m,alpha,kind)};
+   bridge.addMesh=function(src,m,color,tag){if(tag==="room-window-glass")panes.push([...m]);else if(tag==="window-landscape-ground")ground.push([...m]);else if(tag==="room-electrical-fixture")electrical.push([...m]);else if(tag==="room-embedded-cabinet")cabinet.push([...m]);else if(where==="room")architecture.push({color,matrix:[...m]});return add.call(this,src,m,color,tag)};
+   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,trees,ground,electrical,electricalFaces,cabinet,cabinetFaces,architecture};return render.call(this,state)};
  });
  await page.locator('[data-view="3d"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
@@ -170,14 +170,17 @@ try {
  const windowQA=await page.evaluate(()=>{
    const q=window.__qaWindow,bridge=window.__LABSPACE_THREE_BRIDGE__;
    const material=bridge.scene.children.filter(m=>m.isMesh&&m.visible&&m.material?.isMeshPhysicalMaterial&&m.material?.transparent&&Math.abs(m.material.opacity-.055)<.001);
-   return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,trees:q.trees.length,ground:q.ground.length,electrical:q.electrical.length,electricalFaces:q.electricalFaces.length,
+   return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,trees:q.trees.length,ground:q.ground.length,electrical:q.electrical.length,electricalFaces:q.electricalFaces.length,cabinet:q.cabinet.length,cabinetFaces:q.cabinetFaces.length,
+     groundedCabinet:q.cabinet.some(m=>m[13]<.1&&Math.abs(m[13]-m[5]/2)<1e-7&&Math.abs(m[14]-1.46)<.001),
+     shallowCabinet:q.cabinet.every(m=>m[12]-Math.abs(m[0])/2>=3.57&&m[14]>.624&&m[14]<2.8128),
+     faceGeometry:q.cabinetFaces.some(f=>f.matrix[12]>3.57&&f.matrix[12]<3.72&&Math.abs(f.matrix[14]-1.46)<.001&&f.matrix[5]>1.7),
      clearTop:q.panes.filter(m=>m[13]>3.0576).length,clearWings:q.panes.filter(m=>m[13]<3.0576&&Math.abs(m[14])>2.8128).length,
      smallOpening:q.panes.filter(m=>m[13]<3.0576&&Math.abs(m[14])<2.8128).length,
      fixtureClearance:q.electrical.every(m=>m[12]-Math.abs(m[0])/2>3.50&&m[14]<-.9&&m[14]>-2.81),
      centreOpaque:q.architecture.some(r=>r.color==="#f6f7f7"&&Math.abs(r.matrix[12]-3.79)<1e-4&&Math.abs(r.matrix[14])<2&&r.matrix[5]>1.8&&r.matrix[10]>2),transparent:material.length===20&&material.every(m=>!m.castShadow&&!m.receiveShadow&&!m.material.depthWrite),
       floor:q.architecture.some(a=>a.color==="#b6d3e6"&&a.matrix[13]<0),walls:q.architecture.some(a=>a.color==="#f6f7f7")};
  });
- assert(windowQA.count===20&&Math.abs(windowQA.area-11.85927608)<1e-4&&windowQA.clearTop===10&&windowQA.clearWings===8&&windowQA.smallOpening===2&&windowQA.electrical>=20&&windowQA.electricalFaces===1&&windowQA.fixtureClearance&&windowQA.centreOpaque&&windowQA.x&&windowQA.sky===0&&windowQA.trees===0&&windowQA.ground===0&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
+ assert(windowQA.count===20&&Math.abs(windowQA.area-11.85927608)<1e-4&&windowQA.clearTop===10&&windowQA.clearWings===8&&windowQA.smallOpening===2&&windowQA.electrical>=20&&windowQA.electricalFaces===1&&windowQA.cabinet>=16&&windowQA.cabinetFaces===1&&windowQA.groundedCabinet&&windowQA.shallowCabinet&&windowQA.faceGeometry&&windowQA.fixtureClearance&&windowQA.centreOpaque&&windowQA.x&&windowQA.sky===0&&windowQA.trees===0&&windowQA.ground===0&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
 
 

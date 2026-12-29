@@ -858,6 +858,8 @@ function walkPointBlocked(x,z,bodyTop=walkBodyHeight()+(walkCamera.footY||0),fee
   const wallInset=.07+radius;
   if(x<-room.w/2+wallInset||x>room.w/2-wallInset||
      z<-room.d/2+wallInset||z>room.d/2-wallInset)return true;
+  const cabinet=pumpWallCabinetPlan(room.w,room.d,room.h);
+  if(feet<cabinet.maxY&&bodyTop>cabinet.minY&&walkBoxOverlap(cabinet,x,z,1,1,radius))return true;
   for(const o of objects){
     if(!isObjectEffectivelyVisible(o))continue;
     const collision=getWalkObjectCollision(o);
@@ -1058,6 +1060,8 @@ function walkCameraLimit(anchor,dir,distance){
     else if(dir[i]<-1e-8)limit=Math.min(limit,(bounds[i][0]-anchor[i])/dir[i]);
   }
   if(limit<=0)return 0;
+  const cabinet=pumpWallCabinetPlan(room.w,room.d,room.h);
+  limit=walkCameraBoxLimit(anchor,dir,[cabinet.minX-pad,cabinet.minY-pad,cabinet.minZ-pad],[cabinet.maxX+pad,cabinet.maxY+pad,cabinet.maxZ+pad],limit);
   // The honour display has wall-mounted shelves and frames, not inventory/collider
   // objects. Reserve only their actual shallow corner envelope for the camera.
   if(!activeZoneFocus||activeZoneFocus==="test"){
@@ -3964,6 +3968,87 @@ function wallElectricalWarning(){
     g.fillStyle="#3b362b";g.beginPath();g.moveTo(64,34);g.lineTo(45,75);g.lineTo(60,75);g.lineTo(53,95);g.lineTo(82,59);g.lineTo(66,59);g.closePath();g.fill();
   });
 }
+function pumpWallCabinetPlan(w,d,h){
+  // Approximate photo dimensions. The front is embedded in the +X wall beside the small window.
+  const sx=d/9.6,sy=h/4.2,wallX=w/2-.07,center=1.46*sx,width=.80*sx,height=2.04*sy;
+  return {wallX,center,width,height,sx,sy,minX:wallX-.149,maxX:wallX+.050,minY:0,maxY:height,
+    minZ:center-width/2,maxZ:center+width/2};
+}
+function embeddedCabinetDoorArt(){
+  return decorCanvas("pump-wall-cabinet-door",512,1232,(g,w,h)=>{
+    g.clearRect(0,0,w,h);
+    const border="#898b80",ink="#464a43",light="#eeeae0",slot="#4b4e47";
+    const rect=(u,v,a,b,c)=>{g.fillStyle=c;g.fillRect(w*u,h*v,w*a,h*b);};
+    const stroke=(u,v,a,b,c,l=2)=>{g.strokeStyle=c;g.lineWidth=l;g.strokeRect(w*u,h*v,w*a,h*b);};
+    // Ventilation grids above the instruments.
+    for(const u of [.145,.665]){
+      rect(u,.072,.185,.079,"#dedcd0");stroke(u,.072,.185,.079,border,2);
+      for(let i=0;i<12;i++)rect(u+.012,.078+i*.0057,.161,.00255,slot);
+    }
+    // Black selector between the grids and two small safety labels directly beneath it.
+    rect(.456,.088,.092,.043,"#30342e");stroke(.456,.088,.092,.043,"#6b6e65",1.5);
+    g.strokeStyle="#d8d7c9";g.lineWidth=3;g.beginPath();g.moveTo(w*.50,h*.111);g.lineTo(w*.524,h*.094);g.stroke();
+    rect(.463,.138,.073,.008,"#b24c40");rect(.53,.138,.032,.008,"#d7b539");
+    // Three conventional analog meter faces, without made-up numerical readings.
+    for(const u of [.235,.50,.742]){
+      const cx=w*u,cy=h*.197,a=w*.105;
+      g.fillStyle="#373d36";g.fillRect(cx-a/2-4,cy-a/2-4,a+8,a+8);
+      g.fillStyle="#f6f5ed";g.fillRect(cx-a/2,cy-a/2,a,a);
+      g.strokeStyle="#889083";g.lineWidth=1.7;g.beginPath();g.arc(cx,cy+a*.22,a*.31,Math.PI*1.14,Math.PI*1.86);g.stroke();
+      g.strokeStyle="#575f55";g.lineWidth=1.6;g.beginPath();g.moveTo(cx,cy+a*.22);g.lineTo(cx+a*.15,cy-a*.045);g.stroke();
+      g.fillStyle="#e6e5d9";g.fillRect(cx-a*.34,cy+a*.30,a*.68,a*.06);
+    }
+    // Standard caution symbol on the door, not a source-photo texture.
+    const cx=w*.49,cy=h*.276,r=w*.073;
+    g.fillStyle="#ecc949";g.strokeStyle="#4a4130";g.lineWidth=4;
+    g.beginPath();g.moveTo(cx,cy-r);g.lineTo(cx+r,cy+r*.83);g.lineTo(cx-r,cy+r*.83);g.closePath();g.fill();g.stroke();
+    g.fillStyle="#3e3729";g.beginPath();g.moveTo(cx+2,cy-r*.61);g.lineTo(cx-r*.34,cy+3);g.lineTo(cx-3,cy+3);g.lineTo(cx-r*.20,cy+r*.60);g.lineTo(cx+r*.43,cy-r*.13);g.lineTo(cx+2,cy-r*.13);g.closePath();g.fill();
+    g.font="bold 19px Arial";g.textAlign="center";g.textBaseline="middle";g.fillStyle=ink;g.fillText("\u5f53\u5fc3\u89e6\u7535",cx,h*.314);
+    // Small square latch/selector left and short labels above the actual raised buttons.
+    rect(.205,.301,.082,.038,"#8f9186");stroke(.205,.301,.082,.038,"#4d544a",2);
+    rect(.221,.311,.05,.018,"#cbc9bb");rect(.228,.314,.037,.008,"#60645a");
+    for(const [u,v] of [[.65,.305],[.79,.305],[.65,.364],[.79,.364]])rect(u-.032,v-.028,.064,.0044,"#5c5f53");
+    // Two rows of deep, slender vertical cooling slots near the base.
+    for(const v of [.762,.815]){
+      for(let n=0;n<24;n++)rect(.225+n*.0233,v,.010,.040,slot);
+    }
+  });
+}
+function drawEmbeddedPumpWallCabinet(){
+  const c=pumpWallCabinetPlan(room.w,room.d,room.h),x=c.wallX,z=c.center,w=c.width,h=c.height;
+  const shell="#ded9cb",door="#eeeadd",trim="#b9b9ab",plinth=h*.058,doorBottom=plinth+.026*c.sy,doorTop=h-.105*c.sy;
+  const doorH=doorTop-doorBottom,doorW=w*.936,doorY=(doorBottom+doorTop)/2;
+  const mesh=(geo,px,y,pz,dx,dy,dz,color)=>drawMesh(geo,modelMatrix(px,y,pz,dx,dy,dz),color,false,"room-embedded-cabinet");
+  const box=(px,y,pz,dx,dy,dz,color)=>mesh(cube,px,y,pz,dx,dy,dz,color);
+  // The back enters the solid wall; the shallow metal enclosure, real door and plinth project into the room.
+  box(x-.026,(plinth+h)/2,z,.15,h-plinth,w,shell);
+  box(x-.040,plinth/2,z,.173,plinth,w*.995,"#30332f");
+  box(x-.107,doorY,z,.022,doorH,doorW,door);
+  box(x-.112,h-.054*c.sy,z,.025,.103*c.sy,w*.947,"#e4dfd1");
+  const face=x-.118;
+  for(const side of [-1,1])box(face+.006,doorY,z+side*doorW/2,.012,doorH,.012*c.sx,trim);
+  box(face+.005,doorTop,z,.012,.010*c.sy,doorW,trim);
+  box(face+.005,doorBottom,z,.012,.010*c.sy,doorW,trim);
+  drawDecorSurface(embeddedCabinetDoorArt(),face-.002,doorY,z,doorW,doorH,-Math.PI/2,true,"wall-embedded-cabinet-face");
+  const position=(u,v)=>[doorTop-v*doorH,z+(u-.5)*doorW];
+  // Low-relief coloured pushbuttons: the emergency stop is yellow-backed, with no functional wiring.
+  for(const [u,v,color] of [[.65,.305,"#b54d57"],[.79,.305,"#3b8a68"],[.65,.364,"#e4b543"],[.79,.364,"#d0a13b"]]){
+    const [y,pz]=position(u,v);
+    if(v===.364&&u===.79)mesh(sphere,face-.010,y,pz,.018,.067*c.sy,.067*c.sx,"#e2c348");
+    mesh(sphere,face-.017,y,pz,.018,.039*c.sy,.039*c.sx,color);
+  }
+  const [hy,hz]=position(.058,.472);
+  box(face-.010,hy,hz,.020,.105*c.sy,.025*c.sx,"#c7c6b7");
+  box(face-.016,hy,hz,.013,.045*c.sy,.010*c.sx,"#85877b");
+  // Two closely spaced vertical metallic conduit covers above the enclosure, as photographed.
+  const conduitTop=room.h-.10*c.sy,conduitH=conduitTop-h;
+  for(const offset of [-.024,.024]){
+    const pz=z+offset*c.sx;
+    box(x-.022,h+conduitH/2,pz,.037,conduitH,.042*c.sx,"#929c9e");
+    box(x-.047,h+conduitH/2,pz-.010*c.sx,.010,conduitH,.009*c.sx,"#c8d0cf");
+    for(const v of [.13,.76])box(x-.042,h+conduitH*v,pz,.042,.033*c.sy,.054*c.sx,"#747f80");
+  }
+}
 function drawPumpWallElectrical(){
   // Three shallow, fixed electrical enclosures seen to the left of the existing XL-21 floor cabinet.
   // Photo-based exterior detail only; no stock address, device duplication or invented electrical wiring.
@@ -4003,6 +4088,7 @@ function drawPumpWindowWall(){
   for(const r of p.walls)drawRoomBox(x,r.y,r.z,.14,r.h,r.w,ROOM_WALL_WHITE);
   for(const r of p.frames)drawRoomBox(x,r.y,r.z,.116,r.h,r.w,WINDOW_FRAME);
   drawPumpWallElectrical();
+  drawEmbeddedPumpWallCabinet();
 }
 function drawPumpWindowGlazing(){
   if(!pumpWindowVisible())return;
