@@ -1033,15 +1033,30 @@ function updateWalkMovement(now){
   const dz=(f*Math.sin(yaw)+r*Math.cos(yaw))*WALK_MOVE_SPEED*factor*dt;
   moveWalkCamera(dx,dz);
 }
+function walkCameraBoxLimit(ro,rd,lo,hi,limit){
+  let near=0,far=limit;
+  for(let i=0;i<3&&near<=far;i++){
+    if(Math.abs(rd[i])<1e-8){if(ro[i]<lo[i]||ro[i]>hi[i])near=Infinity;}
+    else{const a=(lo[i]-ro[i])/rd[i],z=(hi[i]-ro[i])/rd[i];near=Math.max(near,Math.min(a,z));far=Math.min(far,Math.max(a,z));}
+  }
+  return near<=far&&far>=0?Math.min(limit,Math.max(0,near-.025)):limit;
+}
 function walkCameraLimit(anchor,dir,distance){
-  const pad=.12;
+  const pad=.12,wallPad=.24; // Include the physical inner wall thickness and small wall fixtures.
   let limit=distance;
-  const bounds=[[-room.w/2+pad,room.w/2-pad],[pad,room.h-pad],[-room.d/2+pad,room.d/2-pad]];
+  const bounds=[[-room.w/2+wallPad,room.w/2-wallPad],[pad,room.h-pad],[-room.d/2+wallPad,room.d/2-wallPad]];
   for(let i=0;i<3;i++){
     if(dir[i]>1e-8)limit=Math.min(limit,(bounds[i][1]-anchor[i])/dir[i]);
     else if(dir[i]<-1e-8)limit=Math.min(limit,(bounds[i][0]-anchor[i])/dir[i]);
   }
   if(limit<=0)return 0;
+  // The honour display has wall-mounted shelves and frames, not inventory/collider
+  // objects. Reserve only their actual shallow corner envelope for the camera.
+  if(!activeZoneFocus||activeZoneFocus==="test"){
+    const X=-room.w/2+.070,Z=-room.d/2+.070,mx=X+.855,W=1.56,pz=Z+.72;
+    limit=walkCameraBoxLimit(anchor,dir,[mx-W/2-pad,.60-pad,Z-pad],[mx+W/2+pad,2.70+pad,Z+.185+pad],limit);
+    limit=walkCameraBoxLimit(anchor,dir,[X-pad,.70-pad,pz-.585-pad],[X+.031+pad,2.33+pad,pz+.585+pad],limit);
+  }
   for(const o of objects){
     if(!isObjectEffectivelyVisible(o))continue;
     const col=getWalkObjectCollision(o);if(!col?.boxes?.length)continue;
@@ -1051,12 +1066,7 @@ function walkCameraLimit(anchor,dir,distance){
     const sx=col.normalized?o.w:1,sy=col.normalized?o.h:1,sz=col.normalized?o.d:1;
     for(const b of col.boxes){
       const lo=[b.minX*sx-pad,b.minY*sy-pad,b.minZ*sz-pad],hi=[b.maxX*sx+pad,b.maxY*sy+pad,b.maxZ*sz+pad];
-      let near=0,far=limit;
-      for(let i=0;i<3&&near<=far;i++){
-        if(Math.abs(rd[i])<1e-8){if(ro[i]<lo[i]||ro[i]>hi[i])near=Infinity;}
-        else{const a=(lo[i]-ro[i])/rd[i],z=(hi[i]-ro[i])/rd[i];near=Math.max(near,Math.min(a,z));far=Math.min(far,Math.max(a,z));}
-      }
-      if(near<=far&&far>=0)limit=Math.min(limit,Math.max(0,near-.025));
+      limit=walkCameraBoxLimit(ro,rd,lo,hi,limit);
     }
   }
   return Math.max(0,limit);
