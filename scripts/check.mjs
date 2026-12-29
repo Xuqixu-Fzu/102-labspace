@@ -33,9 +33,9 @@ for(const [key,box] of Object.entries(photoAtlas.rects)){
 // Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'ac846f049a21ba73b0235e41c819f15d1417875e722d3469d8649ca74177a032',
+ 'src/pbr-renderer.js':'92589ef0a99dbd0c109e44ca363584707e42cbf8a17a84aa954d8f9b15c02c6f',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'2516583ce7cf74488bb8d9471ed3a2c46039b1fa7aafa99a10a72cc25c67fbdb',
+ 'assets/labspace-pbr-r160.js':'652ae5842abf88a61ae54829b70731023b1de4e303dd5195d5aa601427906aa6',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -146,6 +146,62 @@ for(const [added,original] of locomotionMetadata){
 }
 // The new render-only avatar is isolated immediately before the protected render loop.
 approvedLightingCore=approvedLightingCore.replace(/function drawWalkAvatar\(\)\{[\s\S]*?\n\}\n(?=function drawSceneFrame\()/,'');
+// Approved architectural materials and +X window wall: pin their exact code and separately
+// verify the true net pane area. Normalize only this new architectural envelope to retain
+// all existing unrelated renderer/geometry guards.
+const envelopeStart=approvedLightingCore.indexOf("/* LABSPACE_WINDOW_START */"),envelopeEnd=approvedLightingCore.indexOf("function drawLines(",envelopeStart);
+const newEnvelope=approvedLightingCore.slice(envelopeStart,envelopeEnd);
+if(envelopeStart<0||digest(newEnvelope)!=="ef5159f2e4a6a4c710ccadbb71881530f241a84675dd977f83bcab8107781a38")throw Error("Approved window wall differs.");
+const planStart=newEnvelope.indexOf("function pumpWindowPlan("),planEnd=newEnvelope.indexOf("function pumpWindowVisible(",planStart);
+const windowPlan=runInNewContext(newEnvelope.slice(planStart,planEnd)+"\npumpWindowPlan("+layout.room.d+","+layout.room.h+")");
+if(windowPlan.panes.length!==12||Math.abs(windowPlan.wallArea-40.32)>1e-9||Math.abs(windowPlan.glassArea-32.256)>1e-9||
+   Math.abs(windowPlan.panes.reduce((a,p)=>a+p.w*p.h,0)-windowPlan.glassArea)>1e-9||
+   windowPlan.panes.some(p=>Math.abs(p.z)+p.w/2>windowPlan.openW/2||p.y-p.h/2<windowPlan.bottom||p.y+p.h/2>windowPlan.bottom+windowPlan.openH))
+ throw Error("Invalid window geometry: "+JSON.stringify(windowPlan));
+console.log("Clear +X window area "+windowPlan.glassArea.toFixed(3)+"/"+windowPlan.wallArea.toFixed(3)+" m², "+windowPlan.panes.length+" panes.");
+const priorRoomDrawing=`function drawRoom(){
+  drawRoomBox(0,-.12,0,room.w,.24,room.d,"#9ba3a3");
+  const wallH=room.h;
+  const wallColor="#c4c8c3";
+
+  if(walkMode){
+    // Room enclosure remains 7.58 × 9.60 × 4.20 m; only the measured storage-wall bay is 4.59 × 2.66 m.
+    drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
+    drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
+    drawRoomBox(0,wallH/2,room.d/2,room.w,wallH,.14,wallColor);
+    drawRoomBox(room.w/2,wallH/2,0,.14,wallH,room.d,wallColor);
+    const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
+    drawLeftWallWithStorageBay(wallH,doorHeight,wallColor);
+    drawRoomBox(0,wallH+.07,0,room.w,.14,room.d,wallColor);
+    return;
+  }
+
+  // Rear wall kept plain. The left storage-wall bay uses the measured 459 × 266 cm elevation.
+  drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
+  drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
+
+  const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
+  const doorSideView=Math.sin(camera.yaw)<-.20;
+  if(!doorSideView){
+    drawLeftWallWithStorageBay(wallH,doorHeight,wallColor);
+  }else{
+    const wallX=-room.w/2,doors=originalLeftDoors();
+    doors.forEach(door=>drawRoomBox(wallX+.04,.025,door.c,.10,.035,door.w,"#c7a56b"));
+  }
+
+  const edge=[
+    -room.w/2,.012,-room.d/2, room.w/2,.012,-room.d/2,
+    room.w/2,.012,-room.d/2, room.w/2,.012,room.d/2,
+    room.w/2,.012,room.d/2, -room.w/2,.012,room.d/2,
+    -room.w/2,.012,room.d/2, -room.w/2,.012,-room.d/2
+  ];
+  drawLines(edge,"#82939c",1.5);
+}
+`;
+approvedLightingCore=approvedLightingCore.replace(newEnvelope,priorRoomDrawing)
+ .replace('  const finish=color===ROOM_WALL_WHITE||color===ROOM_CEILING_WHITE||color===ROOM_FLOOR_BLUE;\n  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false,finish?"room-finish":"");','  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false);')
+ .replace('drawLines(pts,realisticRendering?"#a1b6c4":"#a9becb",1);','drawLines(pts,realisticRendering?"#7f8b8d":"#b5c1c8",1);')
+ .replace('    shading?.setScope?.("room");drawPumpWindowGlazing();\n','');
 const protectedCore=approvedLightingCore.replace(decorPattern,'')
  .replace('drawStorageWallFixtures();drawHonourCorner();','drawStorageWallFixtures();')
  .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');

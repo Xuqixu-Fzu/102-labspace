@@ -191,7 +191,7 @@ function program(vs,fs){
 }
 const meshProgram=program(
 `attribute vec3 aPosition; attribute vec3 aNormal; uniform mat4 uMVP; uniform mat4 uModel; varying vec3 vNormal; void main(){gl_Position=uMVP*vec4(aPosition,1.0);vNormal=mat3(uModel)*aNormal;}`,
-`precision mediump float; uniform vec4 uColor; varying vec3 vNormal; void main(){vec3 n=normalize(vNormal);float l=max(dot(n,normalize(vec3(-.35,.85,.42))),0.0);float shade=.68+.32*l;gl_FragColor=vec4(uColor.rgb*shade,uColor.a);}`
+`precision mediump float; uniform vec4 uColor; uniform float uRoomFinish; varying vec3 vNormal; void main(){vec3 n=normalize(vNormal);float l=max(dot(n,normalize(vec3(-.35,.85,.42))),0.0);float shade=mix(.68+.32*l,.87+.13*l,uRoomFinish);gl_FragColor=vec4(uColor.rgb*shade,uColor.a);}`
 );
 const lineProgram=program(
 `attribute vec3 aPosition; uniform mat4 uMVP; void main(){gl_Position=uMVP*vec4(aPosition,1.0);}`,
@@ -538,8 +538,16 @@ function drawMesh(mesh,model,color,roundBox=true,materialTag=""){
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.ib);
   gl.uniformMatrix4fv(gl.getUniformLocation(meshProgram,"uModel"),false,model);
   gl.uniformMatrix4fv(gl.getUniformLocation(meshProgram,"uMVP"),false,mul(vp,model));
-  gl.uniform4fv(gl.getUniformLocation(meshProgram,"uColor"),hexColor(color));
+  const windowGlass=materialTag==="room-window-glass",roomFinish=materialTag==="room-finish",rgba=hexColor(color);
+  if(roomFinish)gl.uniform1f(gl.getUniformLocation(meshProgram,"uRoomFinish"),1);
+  if(windowGlass){
+    rgba[3]=.19;gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
+  }
+  gl.uniform4fv(gl.getUniformLocation(meshProgram,"uColor"),rgba);
   gl.drawElements(gl.TRIANGLES,mesh.count,gl.UNSIGNED_SHORT,0);
+  if(windowGlass){gl.depthMask(true);gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);}
+  if(roomFinish)gl.uniform1f(gl.getUniformLocation(meshProgram,"uRoomFinish"),0);
 }
 function drawBox(x,y,z,w,h,d,color,yaw=0,rx=0,rz=0,roundBox=true){
   drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,roundBox);
@@ -3558,7 +3566,8 @@ function renderObject(o){
   }
 }
 function drawRoomBox(x,y,z,w,h,d,color,yaw=0,rx=0,rz=0){
-  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false);
+  const finish=color===ROOM_WALL_WHITE||color===ROOM_CEILING_WHITE||color===ROOM_FLOOR_BLUE;
+  drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false,finish?"room-finish":"");
 }
 
 
@@ -3646,11 +3655,11 @@ function warmLightArt(){
     g.fillStyle=grad;g.fillRect(0,0,w,h);
   });
 }
-function drawDecorSurface(art,x,y,z,w,h,yaw=0,alpha=false){
+function drawDecorSurface(art,x,y,z,w,h,yaw=0,alpha=false,kind=""){
   if(!art)return;
   const mat=modelMatrix(x,y,z,w,h,1,yaw);
   if(realisticRendering&&window.__LABSPACE_THREE_BRIDGE__?.addSurface){
-    window.__LABSPACE_THREE_BRIDGE__.addSurface(art,mat,alpha);return;
+    window.__LABSPACE_THREE_BRIDGE__.addSurface(art,mat,alpha,kind);return;
   }
   if(!labDecorProgram){
     labDecorProgram=program(
@@ -3809,26 +3818,107 @@ function drawStorageWallFixtures(){
   }
 }
 
+/* LABSPACE_WINDOW_START */
+const ROOM_WALL_WHITE="#f6f7f7",ROOM_CEILING_WHITE="#ffffff",ROOM_FLOOR_BLUE="#b6d3e6";
+const WINDOW_FRAME="#a7b8c2",WINDOW_GLAZING="#d9edf6";
+function pumpWindowPlan(d,h){
+  // Doorway is -X; its opposite wall is +X, spanning the entire room depth (Z).
+  // The 80% target is clear glass, NOT rough opening including aluminum frame.
+  const cols=Math.max(3,Math.min(8,Math.round(d/1.6))),rows=2;
+  const side=Math.min(.12,d*.025),outer=Math.min(.055,d*.025,h*.025),mull=Math.min(.045,d*.02,h*.025),transom=Math.min(.055,h*.034);
+  const openW=d-2*side,clearW=openW-2*outer-(cols-1)*mull;
+  const target=.80*d*h,clearH=Math.min(h-2*outer-transom-h*.04,target/clearW);
+  const openH=clearH+2*outer+transom,bottom=(h-openH)*.68,top=h-bottom-openH;
+  const cw=clearW/cols,ch=clearH/rows,panes=[];
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    panes.push({z:-openW/2+outer+cw/2+col*(cw+mull),y:bottom+outer+ch/2+row*(ch+transom),w:cw,h:ch});
+  }
+  return {cols,rows,side,outer,mull,transom,openW,openH,bottom,top,cw,ch,panes,wallArea:d*h,glassArea:clearW*clearH};
+}
+function pumpWindowVisible(){
+  // Retain the original near-wall cutaway in overhead/side views; walk mode always has a complete envelope.
+  return walkMode||(camera.pitch<1.35&&viewMode!=="top"&&Math.sin(camera.yaw)<.20);
+}
+function outdoorDaylightArt(){
+  return decorCanvas("window-daylight-schematic",1200,500,(g,w,h)=>{
+    // Neutral illustrative daylight, not a photograph or claim about the real outside surroundings.
+    const sky=g.createLinearGradient(0,0,0,h);
+    sky.addColorStop(0,"#afcfe6");sky.addColorStop(.52,"#dceaf2");sky.addColorStop(.77,"#f2f5f4");sky.addColorStop(1,"#d5ded8");
+    g.fillStyle=sky;g.fillRect(0,0,w,h);
+    for(const [x,y,rx,ry] of [[.17,.20,.22,.095],[.68,.15,.24,.12],[.94,.37,.20,.07]]){
+      g.save();g.translate(x*w,y*h);g.scale(rx*w,ry*h);
+      const cloud=g.createRadialGradient(0,0,0,0,0,1);cloud.addColorStop(0,"rgba(255,255,255,.28)");cloud.addColorStop(1,"rgba(255,255,255,0)");
+      g.fillStyle=cloud;g.fillRect(-1,-1,2,2);g.restore();
+    }
+    // A restrained horizon provides a readable landscape silhouette through the clear panes.
+    g.fillStyle="#c5d6d0";g.beginPath();g.moveTo(0,h*.86);
+    for(let i=0;i<=60;i++){const x=w*i/60,y=h*(.865+.027*Math.sin(i*.35)+.013*Math.cos(i*.72));g.lineTo(x,y);}
+    g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fill();
+    g.fillStyle="#bdcdc4";g.beginPath();g.moveTo(0,h*.93);
+    for(let i=0;i<=100;i++){const x=w*i/100,y=h*(.935+.011*Math.sin(i*.77)+.008*Math.cos(i*.29));g.lineTo(x,y);}
+    g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fill();
+  });
+}
+function windowGlassSheen(){
+  return decorCanvas("room-window-sheen",128,128,(g,w,h)=>{
+    g.clearRect(0,0,w,h);
+    const sheen=g.createLinearGradient(0,0,w,h);sheen.addColorStop(0,"rgba(255,255,255,.17)");
+    sheen.addColorStop(.27,"rgba(255,255,255,.015)");sheen.addColorStop(.72,"rgba(255,255,255,.015)");sheen.addColorStop(1,"rgba(255,255,255,.10)");
+    g.fillStyle=sheen;g.fillRect(0,0,w,h);
+  });
+}
+function drawPumpWindowWall(){
+  const p=pumpWindowPlan(room.d,room.h),x=room.w/2,h=room.h;
+  // Outside art is clipped by the real wall and sits behind the transparent opening.
+  drawDecorSurface(outdoorDaylightArt(),x+.092,p.bottom+p.openH/2,0,p.openW,p.openH,-Math.PI/2,false,"window-backdrop");
+  for(const z of [-(room.d-p.side)/2,(room.d-p.side)/2])drawRoomBox(x,h/2,z,.14,h,p.side,ROOM_WALL_WHITE);
+  drawRoomBox(x,p.bottom/2,0,.14,p.bottom,p.openW,ROOM_WALL_WHITE);
+  drawRoomBox(x,h-p.top/2,0,.14,p.top,p.openW,ROOM_WALL_WHITE);
+  const frameDepth=.12;
+  for(const z of [-(p.openW-p.outer)/2,(p.openW-p.outer)/2])
+    drawRoomBox(x,p.bottom+p.openH/2,z,frameDepth,p.openH,p.outer,WINDOW_FRAME);
+  for(const y of [p.bottom+p.outer/2,p.bottom+p.openH-p.outer/2])
+    drawRoomBox(x,y,0,frameDepth,p.outer,p.openW-2*p.outer,WINDOW_FRAME);
+  drawRoomBox(x,p.bottom+p.outer+p.ch+p.transom/2,0,.116,p.transom,p.openW-2*p.outer,WINDOW_FRAME);
+  // Vertical segments terminate at the transom so the coplanar frame faces never overlap.
+  for(let row=0;row<p.rows;row++)for(let col=0;col<p.cols-1;col++){
+    const y=p.bottom+p.outer+p.ch/2+row*(p.ch+p.transom);
+    const z=-p.openW/2+p.outer+(col+1)*p.cw+(col+.5)*p.mull;
+    drawRoomBox(x,y,z,.116,p.ch,p.mull,WINDOW_FRAME);
+  }
+}
+function drawPumpWindowGlazing(){
+  if(!pumpWindowVisible())return;
+  const p=pumpWindowPlan(room.d,room.h),x=room.w/2;
+  for(const pane of p.panes){
+    drawMesh(cube,modelMatrix(x-.002,pane.y,pane.z,.014,pane.h,pane.w),WINDOW_GLAZING,false,"room-window-glass");
+    // The original engineering renderer has no environment reflection: a subtle
+    // transparent sheen texture communicates the same clear glass without obscuring it.
+    if(!realisticRendering)drawDecorSurface(windowGlassSheen(),x-.012,pane.y,pane.z,pane.w,pane.h,-Math.PI/2,true,"window-sheen");
+  }
+}
+/* LABSPACE_WINDOW_END */
 function drawRoom(){
-  drawRoomBox(0,-.12,0,room.w,.24,room.d,"#9ba3a3");
+  drawRoomBox(0,-.12,0,room.w,.24,room.d,ROOM_FLOOR_BLUE);
   const wallH=room.h;
-  const wallColor="#c4c8c3";
+  const wallColor=ROOM_WALL_WHITE;
 
   if(walkMode){
     // Room enclosure remains 7.58 × 9.60 × 4.20 m; only the measured storage-wall bay is 4.59 × 2.66 m.
     drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
-    drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
+    drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#e1e7eb");
     drawRoomBox(0,wallH/2,room.d/2,room.w,wallH,.14,wallColor);
-    drawRoomBox(room.w/2,wallH/2,0,.14,wallH,room.d,wallColor);
+    drawPumpWindowWall();
     const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
     drawLeftWallWithStorageBay(wallH,doorHeight,wallColor);
-    drawRoomBox(0,wallH+.07,0,room.w,.14,room.d,wallColor);
+    drawRoomBox(0,wallH+.07,0,room.w,.14,room.d,ROOM_CEILING_WHITE);
     return;
   }
 
-  // Rear wall kept plain. The left storage-wall bay uses the measured 459 × 266 cm elevation.
+  // Preserve the far display wall, and keep the existing overhead/near-wall cutaway.
   drawRoomBox(0,wallH/2,-room.d/2,room.w,wallH,.14,wallColor);
-  drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#737d7e");
+  drawRoomBox(0,.105,-room.d/2+.078,room.w-.04,.21,.025,"#e1e7eb");
+  if(pumpWindowVisible())drawPumpWindowWall();
 
   const doorHeight=Math.min(Math.max(.1,Number(room.doorHeight)||2.6),wallH);
   const doorSideView=Math.sin(camera.yaw)<-.20;
@@ -3861,7 +3951,7 @@ function drawGrid(){
   const pts=[],step=Math.max(.1,room.grid);
   for(let x=-room.w/2;x<=room.w/2+.001;x+=step){pts.push(x,.006,-room.d/2,x,.006,room.d/2)}
   for(let z=-room.d/2;z<=room.d/2+.001;z+=step){pts.push(-room.w/2,.006,z,room.w/2,.006,z)}
-  drawLines(pts,realisticRendering?"#7f8b8d":"#b5c1c8",1);
+  drawLines(pts,realisticRendering?"#a1b6c4":"#a9becb",1);
   // O is the lower-left corner in the floor plan. X/Y span the floor; Z is vertical.
   const ox=-room.w/2,oz=room.d/2,axisLen=1.15;
   drawLines([ox,.025,oz,ox+axisLen,.025,oz],"#e0786f",2.8);
@@ -4349,6 +4439,7 @@ function drawSceneFrame(){
       }
     });
     if(walkMode&&walkCamera.view==="third"){shading?.setScope?.("avatar");drawWalkAvatar();}
+    shading?.setScope?.("room");drawPumpWindowGlazing();
     if(!walkMode)drawDimensionOverlay();
   }catch(e){console.error("Scene render failed:",e)}
 }

@@ -130,6 +130,11 @@ try {
     const cacheKey=scope+"|"+tag+"|"+key;
     if(materialCache.has(cacheKey))return materialCache.get(cacheKey);
     const color=new THREE.Color(key);
+    if(tag==="room-window-glass"){
+      const material=new THREE.MeshPhysicalMaterial({color,roughness:.19,metalness:.04,envMapIntensity:.58,
+        clearcoat:.82,clearcoatRoughness:.22,transparent:true,opacity:.20,depthWrite:false,side:THREE.FrontSide});
+      materialCache.set(cacheKey,material);return material;
+    }
     const raw=key.replace("#","");
     const srgb=raw.length===6?[0,2,4].map(i=>parseInt(raw.slice(i,i+2),16)/255):[color.r,color.g,color.b];
     const max=Math.max(...srgb),min=Math.min(...srgb),saturation=max<=0?0:(max-min)/max,lightness=(max+min)*.5;
@@ -161,7 +166,8 @@ try {
       :new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:envIntensity,side:THREE.DoubleSide});
     if(key==="#a6bec2"){material.transparent=true;material.opacity=.42;material.depthWrite=false;}
     // Approximate secondary diffuse bounce onto the enclosed ceiling, without introducing a second shadow light.
-    if(tag==="ceiling"){material.emissive.copy(color);material.emissiveIntensity=.29;}
+    if(tag==="ceiling"){material.emissive.copy(color);material.emissiveIntensity=key==="#ffffff"?.47:.29;}
+    else if(scope==="room"&&key==="#f6f7f7"){material.emissive.copy(color);material.emissiveIntensity=.225;}
     if(key==="#ffe1a5"){material.emissive.set("#ffc284");material.emissiveIntensity=.65;}
     materialCache.set(cacheKey,material);return material;
   }
@@ -186,12 +192,14 @@ try {
       frameMeshes.push({source,matrix,color,tag,scope:frameScope});if(frameScope==="honour")frameHonour=true;
     }
   }
-  function addSurface(art,matrix,alpha=false){if(art&&matrix)frameSurfaces.push({art,matrix,alpha});}
-  function surfaceMaterial(art,alpha){
+  function addSurface(art,matrix,alpha=false,kind=""){if(art&&matrix)frameSurfaces.push({art,matrix,alpha,kind});}
+  function surfaceMaterial(art,alpha,kind=""){
     if(surfaceMaterials.has(art))return surfaceMaterials.get(art);
     const tex=new THREE.CanvasTexture(art);tex.colorSpace=THREE.SRGBColorSpace;
     tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
-    const material=alpha
+    const material=kind==="window-backdrop"
+      ?new THREE.MeshBasicMaterial({map:tex,toneMapped:false,side:THREE.FrontSide})
+      :alpha
       ?new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,opacity:art.width===256&&art.height===128?.62:1,side:THREE.FrontSide,toneMapped:false})
       :new THREE.MeshStandardMaterial({map:tex,roughness:.92,metalness:0,envMapIntensity:.08,emissive:"#ffffff",emissiveMap:tex,emissiveIntensity:.20,side:THREE.FrontSide});
     surfaceMaterials.set(art,material);return material;
@@ -273,7 +281,7 @@ try {
       const caster=call.scope!=="room"&&!material.transparent&&call.color!=="#ffe1a5";
       const changed=mesh.geometry!==geometry||matrixChanged(mesh.matrix.elements,call.matrix);
       if((mesh.castShadow||caster)&&(!mesh.visible||changed||mesh.castShadow!==caster||mesh.material!==material))shadowDirty=true;
-      mesh.geometry=geometry;mesh.material=material;mesh.castShadow=caster;mesh.receiveShadow=true;
+      mesh.geometry=geometry;mesh.material=material;mesh.castShadow=caster;mesh.receiveShadow=call.tag!=="room-window-glass";
       if(changed){mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;}
       mesh.visible=true;
     }
@@ -287,7 +295,7 @@ try {
     for(let i=0;i<frameSurfaces.length;i++){
       const call=frameSurfaces[i];let mesh=surfacePool[i];
       if(!mesh){mesh=new THREE.Mesh(surfaceGeometry);mesh.matrixAutoUpdate=false;mesh.castShadow=false;mesh.receiveShadow=true;surfacePool.push(mesh);scene.add(mesh);}
-      mesh.material=surfaceMaterial(call.art,call.alpha);mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
+      mesh.material=surfaceMaterial(call.art,call.alpha,call.kind);mesh.receiveShadow=call.kind!=="window-backdrop";mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
     }
     for(const line of linePool)line.visible=false;
     for(let i=0;i<frameLines.length;i++){

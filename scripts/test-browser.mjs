@@ -135,11 +135,13 @@ try {
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
  // Display fixtures render through real entry point without adding any inventory objects.
  await page.evaluate(()=>{
-   const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame;
-   let surfaces=[];
-   bridge.beginFrame=function(...args){surfaces=[];return begin.apply(this,args)};
-   bridge.addSurface=function(art,m,alpha){surfaces.push({pixels:[art.width,art.height],matrix:[...m]});return surface.call(this,art,m,alpha)};
-   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;return render.call(this,state)};
+   const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame,add=bridge.addMesh,scope=bridge.setScope;
+   let surfaces=[],panes=[],sky=[],architecture=[],where="";
+   bridge.beginFrame=function(...args){surfaces=[];panes=[];sky=[];architecture=[];return begin.apply(this,args)};
+   bridge.setScope=function(s){where=s;return scope.call(this,s)};
+   bridge.addSurface=function(art,m,alpha,kind){const item={pixels:[art.width,art.height],matrix:[...m]};if(kind==="window-backdrop")sky.push(item);else surfaces.push(item);return surface.call(this,art,m,alpha,kind)};
+   bridge.addMesh=function(src,m,color,tag){if(tag==="room-window-glass")panes.push([...m]);else if(where==="room")architecture.push({color,matrix:[...m]});return add.call(this,src,m,color,tag)};
+   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,architecture};return render.call(this,state)};
  });
  await page.locator('[data-view="3d"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
@@ -164,7 +166,14 @@ try {
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
 
  await page.locator('[data-view="door"]').click();
- await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15); // hide the doorway plaques with their cutaway wall.
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15&&window.__qaWindow?.panes.length===12); // hide the doorway plaques with their cutaway wall.
+ const windowQA=await page.evaluate(()=>{
+   const q=window.__qaWindow,bridge=window.__LABSPACE_THREE_BRIDGE__;
+   const material=bridge.scene.children.filter(m=>m.isMesh&&m.visible&&m.material?.isMeshPhysicalMaterial&&m.material?.transparent&&Math.abs(m.material.opacity-.20)<.001);
+   return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,transparent:material.length===12&&material.every(m=>!m.castShadow&&!m.receiveShadow&&!m.material.depthWrite),
+      floor:q.architecture.some(a=>a.color==="#b6d3e6"&&a.matrix[13]<0),walls:q.architecture.some(a=>a.color==="#f6f7f7")};
+ });
+ assert(windowQA.count===12&&Math.abs(windowQA.area-32.256)<1e-4&&windowQA.x&&windowQA.sky===1&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
 
 
@@ -178,6 +187,7 @@ try {
  await page.waitForFunction(()=>!document.querySelector("#walkResumeBtn").disabled);
  const start=await pose();
  assert.equal(start.footY,0);
+ assert(await page.evaluate(()=>window.__qaWindow.panes.length===12&&window.__qaWindow.architecture.some(r=>r.color==="#ffffff"&&r.matrix[13]>=4.2)));
  assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
  assert.match(await page.locator('.walk-hud-title').innerText(),/1\.56 m/);
  const lockedWalk=await page.evaluate(()=>document.pointerLockElement?.id==="scene");
@@ -503,7 +513,7 @@ try {
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  const progressiveStartup=await verifyProgressiveStartup(browser);
- const report={status,gl,narrow,external,errors,walkthroughQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
+ const report={status,gl,narrow,external,errors,walkthroughQA,windowQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {
