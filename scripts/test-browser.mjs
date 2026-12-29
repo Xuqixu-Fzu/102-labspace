@@ -59,7 +59,7 @@ try {
    let surfaces=[];
    bridge.beginFrame=function(...args){surfaces=[];return begin.apply(this,args)};
    bridge.addSurface=function(art,m,alpha){surfaces.push({pixels:[art.width,art.height],matrix:[...m]});return surface.call(this,art,m,alpha)};
-   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;return render.call(this,state)};
+   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;return render.call(this,state)};
  });
  await page.locator('[data-view="3d"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
@@ -73,7 +73,7 @@ try {
  // The original full-resolution geometry remains, while the single shadow pass is cached.
  const lighting=await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus());
  assert.equal(lighting.quality,'desktop');assert.equal(lighting.shadowSize,2048);
- assert.equal(lighting.frameHonour,true);assert(lighting.meshes>2400);
+ assert.equal(lighting.frameHonour,true);assert(lighting.meshes>2400);assert(lighting.localContacts>0);
  await page.waitForTimeout(500);
  const staticShadow=await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().shadowPasses);
  await page.waitForTimeout(500);
@@ -86,6 +86,82 @@ try {
  await page.locator('[data-view="door"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15); // hide the doorway plaques with their cutaway wall.
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
+
+
+// First-person real mouse, pointer lock, jump and re-entry on the unchanged room.
+ const pose=()=>page.evaluate(()=>labStock.viewState().walkCamera);
+ const shift=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
+ const same=(a,b)=>Math.abs(a-b)<.001;
+ await page.locator('#walkthroughBtn').click();
+ await page.locator('#walkStartBtn').click();
+ await page.waitForFunction(()=>labspaceStatus().walk&&window.__LABSPACE_THREE_BRIDGE__.lightingStatus().frameWalk&&window.__qaWalkRendered?.fov===75);
+ await page.waitForTimeout(250);
+ const start=await pose();
+ assert.equal(start.footY,0);
+ assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
+ assert.match(await page.locator('.walk-hud-title').innerText(),/1\.56 m/);
+ const lockedWalk=await page.evaluate(()=>document.pointerLockElement?.id==="scene");
+ const cx=Math.floor(page.viewportSize().width*.5),cy=Math.floor(page.viewportSize().height*.5);
+ if(lockedWalk){
+  await page.mouse.move(cx,cy);await page.waitForTimeout(100);
+  let a=await pose();await page.mouse.move(cx+90,cy,{steps:5});
+  await page.waitForTimeout(100);let b=await pose();assert(shift(a.yaw,b.yaw)>.10,"locked right");
+  await page.mouse.move(cx,cy,{steps:5});await page.waitForTimeout(100);let c=await pose();
+  assert(shift(b.yaw,c.yaw)<-.10&&Math.abs(shift(a.yaw,c.yaw))<.035,"locked left returns");
+  // Feed additional relative deltas through the same DOM handler to prove wrapped multi-turn arithmetic.
+  const rotations=await page.evaluate(()=>{
+    let total=0;
+    for(let i=0;i<70;i++){
+      const a=labStock.viewState().walkCamera.yaw;
+      document.dispatchEvent(new MouseEvent("mousemove",{movementX:100,movementY:0,bubbles:true}));
+      const b=labStock.viewState().walkCamera.yaw;
+      total+=Math.atan2(Math.sin(b-a),Math.cos(b-a));
+    }
+    return {total,end:labStock.viewState().walkCamera.yaw};
+  });
+  assert(rotations.total>Math.PI*4&&Math.abs(rotations.end)<=Math.PI,"unbounded turns with wrapped yaw");
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.pointerLockElement);
+ }
+ // Unlocked input is a separate path and must not also process mousemove.
+ await page.mouse.move(cx,cy);await page.mouse.down();let beforeDrag=await pose();
+ await page.mouse.move(cx+100,cy,{steps:6});await page.mouse.up();
+ let afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)>.10,"unlocked drag right");
+ await page.mouse.move(cx,cy);await page.mouse.down();beforeDrag=await pose();
+ await page.mouse.move(cx-100,cy,{steps:6});await page.mouse.up();
+ afterDrag=await pose();assert(shift(beforeDrag.yaw,afterDrag.yaw)<-.10,"unlocked drag left");
+ await page.locator('#walkResumeBtn').click();await page.waitForTimeout(250);
+ const relocked=await page.evaluate(()=>document.pointerLockElement?.id==="scene");
+ if(lockedWalk)assert(relocked,"mouse lock can be reacquired");
+ await page.evaluate(()=>document.getElementById("scene").focus({preventScroll:true}));
+ // In-place space jump continues independently of keys and lands once even while held.
+ await page.evaluate(()=>{window.__walkJumpTrace=[];const b=window.__LABSPACE_THREE_BRIDGE__,r=b.renderFrame;b.renderFrame=function(s){if(labspaceStatus().walk)window.__walkJumpTrace.push(labStock.viewState().walkCamera.footY);return r.call(this,s)};});
+ await page.keyboard.down("Space");
+ await page.waitForFunction(()=>labStock.viewState().walkCamera.footY>.025,null,{timeout:45000});
+ await page.waitForFunction(()=>window.__qaWalkRendered.position[1]>1.585,null,{timeout:45000});
+ await page.keyboard.down("Space"); // repeated keydown must not start a second jump
+ await page.waitForFunction(()=>labStock.viewState().walkCamera.footY===0,null,{timeout:45000});
+ await page.waitForTimeout(300);assert.equal((await pose()).footY,0);
+ const trace=await page.evaluate(()=>window.__walkJumpTrace.slice());
+ const apex=Math.max(...trace);assert(apex>.20&&apex<.31,"bounded jump apex");
+ await page.keyboard.up("Space");await page.keyboard.press("Space");
+ await page.waitForFunction(()=>labStock.viewState().walkCamera.footY>.02,null,{timeout:45000});
+ await page.waitForFunction(()=>labStock.viewState().walkCamera.footY===0,null,{timeout:45000});
+
+ // A focused input does not have its Space key consumed by the walkthrough.
+ await page.evaluate(()=>{const n=document.createElement("input");n.id="qaWalkInput";n.style.position="fixed";document.body.append(n);n.focus();});
+ await page.keyboard.press("Space");
+ assert.equal(await page.locator('#qaWalkInput').inputValue()," ");
+ assert.equal((await pose()).footY,0);await page.evaluate(()=>document.getElementById("qaWalkInput").remove());
+ if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
+ await page.locator('#walkExitBtn').click();assert.equal(await page.evaluate(()=>labspaceStatus().walk),false);
+ await page.locator('#walkthroughBtn').click();await page.locator('#walkStartBtn').click();await page.waitForFunction(()=>labspaceStatus().walk&&window.__qaWalkRendered?.fov===75);
+ const reentered=await pose();assert.equal(reentered.footY,0);assert(same(reentered.yaw,0));assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
+ await page.evaluate(()=>document.getElementById("scene").focus({preventScroll:true}));await page.keyboard.down("s");await page.waitForTimeout(450);await page.keyboard.up("s");
+ const wallPose=await pose();assert(wallPose.x>=-3.511&&wallPose.x<reentered.x-.08,"real wall collision");
+ if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
+ await page.locator('#walkExitBtn').click();
+ const walkthroughQA={locked:lockedWalk,relocked,drag:true,eye:1.56,apex,landing:true,wall:true};
 
  // Test the real wheel input through the shared orbit camera used by both renderers.
  await page.evaluate(()=>{
@@ -270,7 +346,7 @@ try {
   await phone.close();
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
- const report={status,gl,narrow,external,errors,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
+ const report={status,gl,narrow,external,errors,walkthroughQA,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {

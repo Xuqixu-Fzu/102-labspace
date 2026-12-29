@@ -33,9 +33,9 @@ for(const [key,box] of Object.entries(photoAtlas.rects)){
 // Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'3c03a23f659352abf2168fc21de84b58b23a99bb9ef4ae7a55109b9b725bddab',
+ 'src/pbr-renderer.js':'ac846f049a21ba73b0235e41c819f15d1417875e722d3469d8649ca74177a032',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'21b8f43039ea5859a062ac5730b7acf3ca882f73207800ee698364ca2c9ef703',
+ 'assets/labspace-pbr-r160.js':'2516583ce7cf74488bb8d9471ed3a2c46039b1fa7aafa99a10a72cc25c67fbdb',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -80,6 +80,16 @@ for(const id of ['pump-hose-rack','pump-blue-rack']){
  }
 }
 const core=await read('src/labspace.js');
+// Exercise the actual controller in isolated collision fixtures; do not modify the furnished scene.
+const walkSection=(a,b)=>core.slice(core.indexOf(a),core.indexOf(b,core.indexOf(a)+a.length));
+const walkHarness=walkSection("const WALK_BODY_HEIGHT","let walkReturnCamera=")+
+ "\n"+walkSection("function walkPointBlocked(","function updateWalkLockUI()")+
+ "\n"+walkSection("function walkCameraPose(){","function updateCamera(){");
+const walkUnit=runInNewContext(walkHarness+"\nwalkMode=true;walkCamera={x:0,z:0,yaw:0,pitch:0,footY:0};requestWalkJump();\nlet apex=0;for(let i=0;i<240;i++){updateWalkJump(1/120);apex=Math.max(apex,walkCamera.footY);}\nconst landed=walkCamera.footY===0;requestWalkJump();const held=walkVerticalSpeed===0;\nwalkJumpHeld=false;requestWalkJump();updateWalkJump(.1);walkJumpHeld=false;requestWalkJump();\nconst doubleRejected=walkVerticalSpeed<1.5;\nresetWalkJump();walkJumpHeld=false;room.h=1.82;requestWalkJump();\nlet top=0;for(let i=0;i<240;i++){updateWalkJump(1/120);top=Math.max(top,walkCamera.footY);}\nroom.h=4.2;objects=[{x:0,z:0,yaw:0,w:1,d:1,h:2,boxes:[{minX:-.3,maxX:.3,minZ:-.3,maxZ:.3,minY:1.80,maxY:2.0}]}];\nwalkJumpHeld=false;requestWalkJump();let overhead=0;\nfor(let i=0;i<240;i++){updateWalkJump(1/120);overhead=Math.max(overhead,walkCamera.footY);}\nobjects=[{x:.60,z:0,yaw:0,w:.2,d:.5,h:.5,boxes:[{minX:-.10,maxX:.1,minZ:-.25,maxZ:.25,minY:0,maxY:.5}]}];\nwalkCamera.x=0;walkCamera.z=0;walkCamera.footY=.2;moveWalkCamera(1,0);const obstacle=walkCamera.x<=.29001;\nobjects=[];resetWalkJump();walkCamera.x=0;moveWalkCamera(9,0);const wall=walkCamera.x<=7.58/2-.28;\nwalkCamera.yaw=0;walkCamera.pitch=0;updateWalkLook(100,0);const right=Math.abs(walkCamera.yaw-.22)<1e-8;\nupdateWalkLook(-100,0);const left=Math.abs(walkCamera.yaw)<1e-8;let total=0;\nfor(let i=0;i<70;i++){const a=walkCamera.yaw;updateWalkLook(100,0);total+=Math.atan2(Math.sin(walkCamera.yaw-a),Math.cos(walkCamera.yaw-a));}\nupdateWalkLook(0,-9999);\n({apex,top,overhead,landed,held,doubleRejected,obstacle,wall,right,left,total,wrapped:Math.abs(walkCamera.yaw)<=Math.PI,pitch:walkCamera.pitch,eye:getThreeCameraState().position[1]})",{room:{w:7.58,d:9.6,h:4.2},objects:[],isObjectEffectivelyVisible:()=>true,
+ getWalkObjectCollision:o=>({normalized:false,boxes:o.boxes}),roomToWorld:(x,z)=>[x,z],Math,Number,walkKeys:new Set(),walkLastFrame:0,walkLastPointer:null,walkDragLook:false,$:()=>({classList:{remove(){}}}),canvas:{hasPointerCapture:()=>false}});
+if(!(walkUnit.apex>.29&&walkUnit.apex<.30&&walkUnit.top>.09&&walkUnit.top<=.1051&&walkUnit.overhead>.09&&walkUnit.overhead<=.1001&&walkUnit.landed&&walkUnit.held&&walkUnit.doubleRejected&&walkUnit.obstacle&&walkUnit.wall&&walkUnit.right&&walkUnit.left&&walkUnit.total>Math.PI*4&&walkUnit.wrapped&&walkUnit.pitch===1.2&&walkUnit.eye===1.56))throw Error("Walkthrough physics regression: "+JSON.stringify(walkUnit));
+console.log("Walkthrough geometry/jump checks passed: "+JSON.stringify(walkUnit));
+
 // Verify the original protected code separately from the two approved visual-only fixtures.
 const decorPattern=/\n\/\* LABSPACE_DECOR_START \*\/[\s\S]*?\/\* LABSPACE_DECOR_END \*\/\n/g;
 if([...core.matchAll(decorPattern)].length!==1 || !core.includes('function drawRackInfoFixture(o)') || !core.includes('function drawHonourCorner()'))throw new Error('Missing display-only fixtures');
@@ -107,7 +117,8 @@ const protectedCore=approvedLightingCore.replace(decorPattern,'')
  .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');
 // Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.
 const regions=[
- ["// ---------- Embedded SolidWorks","// Storage display only:","0ef44462c74576d0b3d30af1bdacda1a52c84c39d4a84e2bfdfd727beac07d5f",false],
+ ["// ---------- Embedded SolidWorks","function walkPointBlocked(","43f99b5e203f32c0b9e67ac43b80befa0e3504bd1039324e977bc7abadd959ab",false],
+ ["async function loadEmbeddedCAD()","// Storage display only:","142f09e29ae017f2f3676086ac6bbc43bb317341006de18bedc9908fff1b9041",false],
  ["// New pump-side storage geometry.","function renderObject(o){","c8527fd60e4487cd148e087937b8178815293e0e6c4b6754b06277275e48342f",false],
  ["function renderObject(o){","    if(o.id===\"tool-rack-3\"){","25f018a1d129cb4b90fde203a91269b9b1c68bb90f44f629314847b23f7a2d06",false],
  ["    if(o.id===\"tool-rack-3\"){","    }else if(o.id===\"tool-rack-2\"){","711ba2e59c349c37c12959ea00636b541ab4cd59455c1ef9ea7145c0ad803b4b",false],

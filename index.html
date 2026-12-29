@@ -45,7 +45,9 @@
 .app.walk-mode .sidebar{display:none!important}
 .app.walk-mode .viewport{position:absolute;inset:0;width:100%;height:100%;min-width:0;background:#e8eef2}
 .app.walk-mode #measureOverlay,.app.walk-mode .view-top,.app.walk-mode .viewport-tools,.app.walk-mode .hintbar,.app.walk-mode #rackPurposeOverflow{display:none!important}
-.app.walk-mode #scene{cursor:none}
+.app.walk-mode #scene{cursor:grab}
+.app.walk-mode.walk-dragging #scene{cursor:grabbing}
+.app.walk-mode.walk-pointer-locked #scene{cursor:none}
 .app.walk-mode #walkHud{display:block}
 .app.walk-mode #walkHud[hidden]{display:none!important}
 </style>
@@ -462,7 +464,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
     </aside>
 
     <section class="viewport">
-      <canvas id="scene" aria-label="实验室三维空间视图"></canvas>
+      <canvas id="scene" tabindex="0" aria-label="实验室三维空间视图"></canvas>
       <canvas id="threeScene" aria-hidden="true"></canvas>
       <canvas id="measureOverlay" aria-hidden="true"></canvas>
       <div id="rackPurposeOverflow" hidden aria-live="polite"></div>
@@ -506,7 +508,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         <div class="walk-dialog">
           <div class="walk-dialog-kicker">LABSPACE · WALKTHROUGH</div>
           <h2>第一人称漫游</h2>
-          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入后使用 WASD 行走、鼠标转动视角。</p>
+          <p>以 1.70 m 人体高度进入实验室。选择一个示例起点，进入后使用 WASD 行走、鼠标转动视角、空格键跳跃。</p>
           <div class="walk-door-options">
             <label class="walk-door-option">
               <input type="radio" name="walkDoor" value="0" checked>
@@ -527,7 +529,7 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 
       <div id="walkHud" hidden>
         <div class="walk-hud-top">
-          <div class="walk-hud-title">第一人称漫游 <span>人体高度 1.70 m · 视点高度 1.60 m</span></div>
+          <div class="walk-hud-title">第一人称漫游 <span>人体高度 1.70 m · 站立视点 1.56 m</span></div>
           <div class="walk-hud-actions">
             <span id="walkMouseState">鼠标已锁定</span>
             <button class="btn" id="walkResumeBtn" hidden>重新锁定鼠标</button>
@@ -536,8 +538,8 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
         </div>
         <div class="walk-crosshair"><i></i><b></b></div>
         <div class="walk-hud-help">
-          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>ESC</strong> 解锁鼠标
-          <small>解锁后可点击右上角「退出漫游」；碰到设备或墙体时会停止，并允许沿障碍物边缘继续移动。</small>
+          <strong>W A S D</strong> 行走　 <strong>鼠标</strong> 转动视角　 <strong>Shift</strong> 加速　 <strong>Space</strong> 跳跃　 <strong>ESC</strong> 解锁鼠标
+          <small>解锁后按住左键可拖动视角，或点击右上角重新锁定、退出漫游。跳跃不穿越设备和墙体。</small>
         </div>
       </div>
     </section>
@@ -574,8 +576,8 @@ html,body{background:linear-gradient(145deg,#f9f5fb,#f0e6f5)}
 <script defer src="./src/boxes.js?v=52869be26c23"></script>
 <script defer src="./movement-assets/deployment-config.js?v=baa5ecb18824"></script>
 <script defer src="./assets/honour-photo-atlas.js?v=10b8a933627a"></script>
-<script defer src="./src/labspace.js?v=2d0084812541"></script>
-<script defer src="./assets/labspace-pbr-r160.js?v=21b8f43039ea"></script>
+<script defer src="./src/labspace.js?v=17b3078ef855"></script>
+<script defer src="./assets/labspace-pbr-r160.js?v=2516583ce7cf"></script>
 <script id="ui-shell">
 /* Presentation only: do not set model, camera, material or saved layout state. */
 document.addEventListener("DOMContentLoaded", () => {

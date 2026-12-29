@@ -92,11 +92,17 @@ let camera = {yaw:-Math.PI/2,pitch:.40,distance:13.2,target:[0,1.0,0]};
 
 // First-person walkthrough state is isolated from the editor orbit camera.
 const WALK_BODY_HEIGHT=1.70;
-const WALK_EYE_HEIGHT=1.60;
+const WALK_EYE_HEIGHT=1.56;
+const WALK_JUMP_SPEED=2.4;
+const WALK_GRAVITY=9.81;
+const WALK_LOOK_SENSITIVITY=.0022;
 const WALK_COLLISION_RADIUS=.21;
 const WALK_MOVE_SPEED=2.25;
 let walkMode=false;
-let walkCamera={x:0,z:0,yaw:0,pitch:-.035};
+let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0};
+let walkVerticalSpeed=0;
+let walkJumpHeld=false;
+let walkLockGuardUntil=0;
 let walkReturnCamera=null;
 let walkKeys=new Set();
 let walkLastFrame=0;
@@ -472,23 +478,21 @@ window.__LABSPACE_USE_ENGINEERING__=reason=>{
     button.title=reason+"，已保留工程显示";
   }
 };
+function walkCameraPose(){
+  const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
+  const direction=[Math.cos(walkCamera.yaw)*cp,sp,Math.sin(walkCamera.yaw)*cp];
+  const position=[walkCamera.x,WALK_EYE_HEIGHT+(walkCamera.footY||0),walkCamera.z];
+  return {position,target:position.map((v,i)=>v+direction[i]),fov:75,near:.045,far:120};
+}
 function getThreeCameraState(){
-  if(walkMode){
-    const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
-    const direction=[Math.cos(walkCamera.yaw)*cp,sp,Math.sin(walkCamera.yaw)*cp];
-    const position=[walkCamera.x,WALK_EYE_HEIGHT,walkCamera.z];
-    return {position,target:[position[0]+direction[0],position[1]+direction[1],position[2]+direction[2]],fov:75,near:.045,far:120};
-  }
+  if(walkMode)return walkCameraPose();
   const cp=Math.cos(camera.pitch),sp=Math.sin(camera.pitch),sy=Math.sin(camera.yaw),cy=Math.cos(camera.yaw);
   return {position:[camera.target[0]+camera.distance*cp*sy,camera.target[1]+camera.distance*sp,camera.target[2]+camera.distance*cp*cy],target:[...camera.target],fov:45,near:.1,far:100};
 }
 function updateCamera(){
   // First-person camera: world Y is vertical; yaw rotates on the X/Z floor plane.
   if(walkMode){
-    const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
-    const direction=[Math.cos(walkCamera.yaw)*cp,sp,Math.sin(walkCamera.yaw)*cp];
-    const eyeOld=[walkCamera.x,WALK_EYE_HEIGHT,walkCamera.z];
-    const targetOld=[eyeOld[0]+direction[0],eyeOld[1]+direction[1],eyeOld[2]+direction[2]];
+    const pose=walkCameraPose(),eyeOld=pose.position,targetOld=pose.target;
     const basis=rotX(Math.PI/2);
     const toNew=p=>{const q=transform4(basis,[p[0],p[1],p[2],1]);return [q[0],q[1],q[2]];};
     const eye=toNew(eyeOld),target=toNew(targetOld);
@@ -812,8 +816,10 @@ function getWalkObjectCollision(o){
     walkCollisionCache.set(o,result);
   return result;
 }
-function walkPointBlocked(x,z){
+function walkPointBlocked(x,z,bodyTop=WALK_BODY_HEIGHT+(walkCamera.footY||0)){
   const radius=WALK_COLLISION_RADIUS;
+  // Jumping does not unlock ground-level obstacles: sweep the standing body plus its raised head.
+  if(bodyTop>room.h-.015)return true;
   const wallInset=.07+radius;
   if(x<-room.w/2+wallInset||x>room.w/2-wallInset||
      z<-room.d/2+wallInset||z>room.d/2-wallInset)return true;
@@ -829,7 +835,7 @@ function walkPointBlocked(x,z){
     const sx=collision.normalized?o.w:1,sz=collision.normalized?o.d:1,sy=collision.normalized?o.h:1;
     for(const b of collision.boxes){
       const yMin=b.minY*sy,yMax=b.maxY*sy;
-      if(yMax<.10||yMin>WALK_BODY_HEIGHT)continue;
+      if(yMax<.10||yMin>bodyTop)continue;
       const minX=b.minX*sx,maxX=b.maxX*sx,minZ=b.minZ*sz,maxZ=b.maxZ*sz;
       const nearestX=Math.max(minX,Math.min(maxX,lx));
       const nearestZ=Math.max(minZ,Math.min(maxZ,lz));
@@ -854,11 +860,41 @@ function moveWalkCamera(dx,dz){
     if(!walkPointBlocked(walkCamera.x,walkCamera.z+sz))walkCamera.z+=sz;
   }
 }
+function resetWalkJump(){walkCamera.footY=0;walkVerticalSpeed=0;}
+function requestWalkJump(){
+  if(walkJumpHeld)return;
+  walkJumpHeld=true;
+  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0)return;
+  if(walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+.02))return;
+  walkVerticalSpeed=WALK_JUMP_SPEED;
+}
+function updateWalkJump(dt){
+  if(!walkCamera.footY&&walkVerticalSpeed===0)return;
+  // Integrate separately from movement keys, so an in-place jump or a released key always lands.
+  for(let remaining=dt;remaining>1e-6;){
+    const step=Math.min(remaining,.0125);remaining-=step;
+    const feet=walkCamera.footY||0;
+    let next=feet+walkVerticalSpeed*step-.5*WALK_GRAVITY*step*step;
+    walkVerticalSpeed-=WALK_GRAVITY*step;
+    if(next<=0){resetWalkJump();return;}
+    if(next>feet&&walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+next)){
+      let lo=feet,hi=next;
+      for(let k=0;k<8;k++){
+        const mid=(lo+hi)/2;
+        if(walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+mid))hi=mid;else lo=mid;
+      }
+      next=lo;walkVerticalSpeed=0;
+    }
+    walkCamera.footY=next;
+  }
+}
 function updateWalkMovement(now){
   if(!walkMode)return;
   const dt=walkLastFrame?Math.min(.05,Math.max(0,(now-walkLastFrame)/1000)):0;
   walkLastFrame=now;
-  if(!dt||!walkKeys.size)return;
+  if(!dt)return;
+  updateWalkJump(dt);
+  if(!walkKeys.size)return;
   const forward=(walkKeys.has("w")||walkKeys.has("arrowup")?1:0)-(walkKeys.has("s")||walkKeys.has("arrowdown")?1:0);
   const right=(walkKeys.has("d")||walkKeys.has("arrowright")?1:0)-(walkKeys.has("a")||walkKeys.has("arrowleft")?1:0);
   if(!forward&&!right)return;
@@ -869,22 +905,39 @@ function updateWalkMovement(now){
   moveWalkCamera(dx,dz);
 }
 function updateWalkLook(dx,dy){
-  const sensitivity=.0022;
-  walkCamera.yaw+=dx*sensitivity;
-  walkCamera.pitch=Math.max(-1.20,Math.min(1.20,walkCamera.pitch-dy*sensitivity));
+  if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
+  // Positive horizontal motion follows the screen-right vector (-sin(yaw), cos(yaw)).
+  const yaw=walkCamera.yaw+dx*WALK_LOOK_SENSITIVITY;
+  walkCamera.yaw=Math.atan2(Math.sin(yaw),Math.cos(yaw));
+  walkCamera.pitch=Math.max(-1.20,Math.min(1.20,walkCamera.pitch-dy*WALK_LOOK_SENSITIVITY));
 }
+function clearWalkDrag(){
+  const id=walkLastPointer?.id;
+  walkDragLook=false;walkLastPointer=null;
+  $(".app").classList.remove("walk-dragging");
+  if(id!==undefined&&canvas.hasPointerCapture?.(id))try{canvas.releasePointerCapture(id);}catch{}
+}
+function clearWalkInput(ground=false){
+  walkKeys.clear();walkJumpHeld=false;clearWalkDrag();
+  if(ground){resetWalkJump();walkLastFrame=0;}
+}
+function walkControlTarget(e){return !e.isComposing&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
 function updateWalkLockUI(){
   if(!walkMode)return;
   const locked=document.pointerLockElement===canvas;
+  $(".app").classList.toggle("walk-pointer-locked",locked);
   $("#walkResumeBtn").hidden=locked;
-  $("#walkMouseState").textContent=locked?"鼠标已锁定":"鼠标已解锁 · 可重新锁定或退出";
+  $("#walkMouseState").textContent=locked?"鼠标已锁定":"未锁定 · 按住左键拖动视角";
 }
 function requestWalkPointerLock(){
-  if(!canvas.requestPointerLock){showToast("当前浏览器不支持鼠标锁定，请按住鼠标左键拖动视角");return;}
+  if(!walkMode)return;
+  clearWalkDrag();canvas.focus({preventScroll:true});
+  if(document.pointerLockElement===canvas){updateWalkLockUI();return;}
+  if(!canvas.requestPointerLock){updateWalkLockUI();showToast("当前浏览器可按住鼠标左键或触摸拖动视角");return;}
   try{
     const result=canvas.requestPointerLock();
-    if(result&&typeof result.catch==="function")result.catch(()=>updateWalkLockUI());
-  }catch(err){updateWalkLockUI();showToast("鼠标锁定失败："+err.message);}
+    if(result&&typeof result.catch==="function")result.catch(()=>{if(walkMode){clearWalkDrag();updateWalkLockUI();}});
+  }catch(err){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
 }
 function startWalkthrough(){
   const selected=document.querySelector('input[name="walkDoor"]:checked');
@@ -893,8 +946,8 @@ function startWalkthrough(){
   const doorZ=doorCenters[Math.max(0,Math.min(1,doorIndex))];
   walkReturnCamera={...camera,target:[...camera.target]};
   walkCollisionCache=new WeakMap();
-  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035};
-  walkKeys.clear();walkLastFrame=0;walkDragLook=false;walkLastPointer=null;
+  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0};
+  clearWalkInput(true);walkLockGuardUntil=0;
   if(pumpEditState)exitPumpEditMode();
   walkMode=true;
   $(".app").classList.add("walk-mode");
@@ -905,9 +958,9 @@ function startWalkthrough(){
 }
 function exitWalkthrough(){
   if(!walkMode)return;
-  walkMode=false;walkKeys.clear();walkLastFrame=0;walkDragLook=false;walkLastPointer=null;
+  walkMode=false;clearWalkInput(true);walkLockGuardUntil=0;
   if(document.pointerLockElement===canvas)document.exitPointerLock();
-  $(".app").classList.remove("walk-mode");
+  $(".app").classList.remove("walk-mode","walk-pointer-locked","walk-dragging");
   $("#walkHud").hidden=true;$("#walkIntro").hidden=true;
   if(walkReturnCamera)camera={...walkReturnCamera,target:[...walkReturnCamera.target]};
   walkReturnCamera=null;
@@ -4343,9 +4396,12 @@ canvas.addEventListener("dblclick",e=>{
 });
 canvas.addEventListener("pointerdown",e=>{
   if(walkMode){
-    if(!document.pointerLockElement&&e.button===0){
-      walkDragLook=true;walkLastPointer={x:e.clientX,y:e.clientY};
-      canvas.setPointerCapture(e.pointerId);
+    if(!document.pointerLockElement&&e.button===0&&e.isPrimary!==false){
+      clearWalkDrag();canvas.focus({preventScroll:true});
+      walkDragLook=true;walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY};
+      $(".app").classList.add("walk-dragging");
+      try{canvas.setPointerCapture(e.pointerId);}catch{}
+      e.preventDefault();
     }
     return;
   }
@@ -4374,9 +4430,11 @@ canvas.addEventListener("pointerdown",e=>{
 });
 canvas.addEventListener("pointermove",e=>{
   if(walkMode){
-    if(walkDragLook&&walkLastPointer){
+    // Pointer lock uses only relative mousemove. Unlocked drag uses only client deltas.
+    if(document.pointerLockElement===canvas){clearWalkDrag();return;}
+    if(walkDragLook&&walkLastPointer&&e.pointerId===walkLastPointer.id){
       const dx=e.clientX-walkLastPointer.x,dy=e.clientY-walkLastPointer.y;
-      updateWalkLook(dx,dy);walkLastPointer={x:e.clientX,y:e.clientY};
+      updateWalkLook(dx,dy);walkLastPointer={id:e.pointerId,x:e.clientX,y:e.clientY};
     }
     return;
   }
@@ -4430,7 +4488,7 @@ function panCameraScreen(dx,dy){
 }
 function endDrag(){dragState=null;}
 document.addEventListener("keydown",e=>{
-  if(document.getElementById('stockWindow')?.open){walkKeys.clear();return;}
+  if(document.getElementById('stockWindow')?.open){clearWalkInput(true);return;}
   if(walkMode){
     const key=e.key.toLowerCase();
     if(key==="escape"){
@@ -4438,6 +4496,10 @@ document.addEventListener("keydown",e=>{
       if(document.pointerLockElement===canvas)document.exitPointerLock();
       else updateWalkLockUI();
       return;
+    }
+    if(!walkControlTarget(e))return;
+    if(e.code==="Space"||key===" "){
+      e.preventDefault();if(!e.repeat)requestWalkJump();return;
     }
     if(["w","a","s","d","arrowup","arrowdown","arrowleft","arrowright","shift"].includes(key)){
       e.preventDefault();walkKeys.add(key);
@@ -4458,22 +4520,28 @@ document.addEventListener("keydown",e=>{
   }
   if(e.key==="Escape"&&pumpEditState)exitPumpEditMode();
 });
-document.addEventListener("keyup",e=>walkKeys.delete(e.key.toLowerCase()));
-window.addEventListener("blur",()=>walkKeys.clear());
+document.addEventListener("keyup",e=>{walkKeys.delete(e.key.toLowerCase());if(e.code==="Space"||e.key===" ")walkJumpHeld=false;});
+window.addEventListener("blur",()=>{if(walkMode)clearWalkInput(true);});
+document.addEventListener("visibilitychange",()=>{if(walkMode&&document.hidden)clearWalkInput(true);});
 document.addEventListener("mousemove",e=>{
-  if(walkMode&&document.pointerLockElement===canvas)updateWalkLook(e.movementX||0,e.movementY||0);
+  if(!walkMode||document.pointerLockElement!==canvas)return;
+  const dx=e.movementX||0,dy=e.movementY||0;
+  // Some browsers deliver a one-off cursor warp while acquiring lock. Reject only large transition deltas.
+  if(performance.now()<walkLockGuardUntil&&(Math.abs(dx)>96||Math.abs(dy)>96))return;
+  updateWalkLook(dx,dy);
 });
 document.addEventListener("pointerlockchange",()=>{
-  if(walkMode){
-    if(document.pointerLockElement!==canvas)walkKeys.clear();
-    updateWalkLockUI();
-  }
+  if(!walkMode)return;
+  clearWalkInput();
+  walkLockGuardUntil=document.pointerLockElement===canvas?performance.now()+120:0;
+  if(document.pointerLockElement===canvas)canvas.focus({preventScroll:true});
+  updateWalkLockUI();
 });
 document.addEventListener("pointerlockerror",()=>{
-  if(walkMode){updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
+  if(walkMode){clearWalkDrag();updateWalkLockUI();showToast("无法锁定鼠标，可按住鼠标左键拖动视角");}
 });
 function finishPointerInteraction(e){
-  if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
+  if(walkMode){clearWalkDrag();return;}
   if(dragState&&(dragState.kind==="pending-select"||dragState.kind==="pending-object")){
     if(labLayoutEditing())toggleObjectSelection(dragState.obj.id);
     else {
@@ -4485,11 +4553,12 @@ function finishPointerInteraction(e){
   dragState=null;
 }
 function cancelPointerInteraction(){
-  if(walkMode){walkDragLook=false;walkLastPointer=null;return;}
+  if(walkMode){clearWalkDrag();return;}
   dragState=null;
 }
 canvas.addEventListener("pointerup",finishPointerInteraction);
 canvas.addEventListener("pointercancel",cancelPointerInteraction);
+canvas.addEventListener("lostpointercapture",()=>{if(walkMode)clearWalkDrag();});
 canvas.addEventListener("wheel",e=>{
   if(walkMode){e.preventDefault();return;}
   e.preventDefault();camera.distance=Math.max(.8,Math.min(35,camera.distance*Math.exp(e.deltaY*.001)));
@@ -4830,7 +4899,7 @@ function restoreStockView(saved){
   uiMeasuredObjectId=saved.measured;inventoryTarget=structuredClone(saved.inventoryTarget);
   stockBox=stockMap.slots.find(b=>b.id===saved.boxId)||null;stockTarget.dataset.place=saved.place;
   showStockActions(saved.stockVisible);
-  if(saved.walk&&walkMode){walkCamera=structuredClone(saved.walkCamera);walkReturnCamera=structuredClone(saved.walkReturn);walkKeys.clear();walkDragLook=false;walkLastPointer=null;walkLastFrame=0;}
+  if(saved.walk&&walkMode){walkCamera=structuredClone(saved.walkCamera);walkReturnCamera=structuredClone(saved.walkReturn);clearWalkInput(true);}
   document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===viewMode));
   updateSelectionUI();
   window.scrollTo(saved.scrollX,saved.scrollY);
@@ -4855,7 +4924,7 @@ function sendStockPlace(){
 }
 function openStock(id='',item=''){
   id=canonicalStockPlace(id);item=normalizeStockItem(item);
-  if(!stockDialog.open){stockReturnState=captureStockView();walkKeys.clear();walkDragLook=false;walkLastPointer=null;if(document.pointerLockElement===canvas)document.exitPointerLock();}
+  if(!stockDialog.open){if(walkMode)clearWalkInput(true);stockReturnState=captureStockView();if(document.pointerLockElement===canvas)document.exitPointerLock();}
   pendingStockPlace=item?'':id;pendingStockItem=item;
   if(!stockFrame){
     stockFrame=document.createElement('iframe');

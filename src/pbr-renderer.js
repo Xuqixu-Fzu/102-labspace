@@ -18,6 +18,10 @@ try {
   scene.fog = new THREE.Fog(0xc3c9ca, 28, 54);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const roomEnvironment = new RoomEnvironment();
+  // Broad overhead fixtures exist only in the precomputed reflection environment, not as extra scene geometry or light passes.
+  const panelGeometry=new THREE.BoxGeometry(.66,.065,11.5);
+  const panelMaterial=new THREE.MeshBasicMaterial({color:new THREE.Color(13,13.1,13.3),toneMapped:false});
+  for(const x of [-4.6,4.6]){const panel=new THREE.Mesh(panelGeometry,panelMaterial);panel.position.set(x,19.8,0);roomEnvironment.add(panel);}
   scene.environment = pmrem.fromScene(roomEnvironment, 0.04).texture;
   roomEnvironment.dispose();
   pmrem.dispose();
@@ -26,16 +30,16 @@ try {
   // The cutaway enclosure is a receiver rather than a sun-blocking exterior caster.
   scene.add(new THREE.HemisphereLight(0xeaf3fa, 0xa7a59b, 0.68));
   scene.add(new THREE.AmbientLight(0xffffff, 0.13));
-  const keyLight = new THREE.DirectionalLight(0xfff8ed, 1.68);
+  const keyLight = new THREE.DirectionalLight(0xfff8ed, 1.76);
   keyLight.castShadow = true;
   keyLight.shadow.bias = -0.00008;
   keyLight.shadow.normalBias = 0.006;
   keyLight.shadow.radius = 2.5;
   keyLight.shadow.autoUpdate = false;
   scene.add(keyLight, keyLight.target);
-  const fillLeft = new THREE.DirectionalLight(0xe3efff, 0.66);
+  const fillLeft = new THREE.DirectionalLight(0xeaf1f8, 0.60);
   fillLeft.position.set(5, 4.1, 3.2); scene.add(fillLeft);
-  const fillBack = new THREE.DirectionalLight(0xf8f8f3, 0.48);
+  const fillBack = new THREE.DirectionalLight(0xf8f8f3, 0.50);
   fillBack.position.set(-4, 4.7, -4.7); scene.add(fillBack);
   const washLights = [.65,1.91].flatMap(y=>[-.43,.43].map(x=>{
     const light = new THREE.SpotLight(0xffce9a, 0.12, 1.35, 1.18, .92, 2);
@@ -71,6 +75,16 @@ try {
   contactMesh.renderOrder=1;
   contactMesh.visible=false;
   scene.add(contactMesh);
+  // One batched contact layer for the original horizontal shelf boards and display-frame feet.
+  // It is rebuilt only with the same geometry-invalidated shadow cache; no extra lighting pass.
+  const localContactCanvas=document.createElement("canvas");localContactCanvas.width=64;localContactCanvas.height=64;
+  const localCtx=localContactCanvas.getContext("2d"),localGrad=localCtx.createRadialGradient(32,32,0,32,32,32);
+  localGrad.addColorStop(0,"rgba(29,34,36,.36)");localGrad.addColorStop(.55,"rgba(29,34,36,.28)");localGrad.addColorStop(.80,"rgba(29,34,36,.12)");localGrad.addColorStop(1,"rgba(29,34,36,0)");
+  localCtx.fillStyle=localGrad;localCtx.fillRect(0,0,64,64);
+  const localContactTexture=new THREE.CanvasTexture(localContactCanvas);localContactTexture.colorSpace=THREE.SRGBColorSpace;
+  const localContactMesh=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshBasicMaterial({map:localContactTexture,transparent:true,depthWrite:false,toneMapped:false,opacity:.82}));
+  localContactMesh.castShadow=false;localContactMesh.receiveShadow=false;localContactMesh.renderOrder=2;localContactMesh.visible=false;scene.add(localContactMesh);
+  let localContacts=0;
   const box=new THREE.Box3();
 
   function chooseQuality(width) {
@@ -130,10 +144,10 @@ try {
     }
     else if(tag==="rubber"||key==="#273036"||key==="#20272c"){roughness=.91;metalness=0;envIntensity=.10;}
     else if(tag==="plastic"||helmetPlastic.includes(key)){roughness=.43;metalness=0;envIntensity=.40;}
-    else if(tag==="bare-metal"||metalColors.includes(key)){roughness=key==="#d7e0e1"?.25:.40;metalness=.76;envIntensity=.76;}
+    else if(tag==="bare-metal"||metalColors.includes(key)){roughness=key==="#d7e0e1"?.25:.40;metalness=.76;envIntensity=.82;}
     // These palettes are already mapped from original CAD component names (rods, fasteners, housings).
     else if(scope==="rig"||scope==="suspension"){
-      if(key==="#bdc6c9"||key==="#9da6a5"){roughness=key==="#bdc6c9"?.27:.42;metalness=.78;envIntensity=.70;}
+      if(key==="#bdc6c9"||key==="#9da6a5"){roughness=key==="#bdc6c9"?.27:.42;metalness=.78;envIntensity=.79;}
       else if(["#7e929b","#849196","#6e8997","#78858a","#718087","#8b9797"].includes(key)){roughness=.50;metalness=.43;envIntensity=.48;}
       else{roughness=.64;metalness=.05;envIntensity=.28;}
     }
@@ -206,6 +220,39 @@ try {
     }
     contactTexture.needsUpdate=true;contactMesh.visible=true;
   }
+  function updateLocalContacts(){
+    const supports=[],contents=new Map();
+    for(let i=0;i<frameMeshes.length;i++){
+      const call=frameMeshes[i],obj=meshPool[i];
+      if(call.scope!=="shelf"&&call.scope!=="honour")continue;
+      const m=call.matrix;
+      // This render-only decal assumes a horizontal board aligned with the room axes. Skip custom angled shelves safely.
+      if(Math.abs(m[1])>1e-6||Math.abs(m[9])>1e-6||(Math.abs(m[0])>1e-6&&Math.abs(m[2])>1e-6))continue;
+      box.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrix);
+      const a={x0:box.min.x,x1:box.max.x,y0:box.min.y,y1:box.max.y,z0:box.min.z,z1:box.max.z};
+      const w=a.x1-a.x0,d=a.z1-a.z0,h=a.y1-a.y0;
+      if(call.tag==="plastic"||(call.scope==="honour"&&call.color==="#25282b")){
+        const k=Array.from(m).join(",");const old=contents.get(k);
+        if(old){old.x0=Math.min(old.x0,a.x0);old.x1=Math.max(old.x1,a.x1);old.y0=Math.min(old.y0,a.y0);old.z0=Math.min(old.z0,a.z0);old.z1=Math.max(old.z1,a.z1);}
+        else contents.set(k,a);
+      }else if(a.y0>.02&&h<=.055&&w>=.16&&d>=.14){supports.push(a);}
+    }
+    const p=[],uv=[],index=[];localContacts=0;
+    for(const a of contents.values()){
+      const cx=(a.x0+a.x1)*.5,cz=(a.z0+a.z1)*.5;
+      let best=null,dist=Infinity;
+      for(const b of supports){const dy=a.y0-b.y1;if(dy<-.012||dy>.045||cx<b.x0||cx>b.x1||cz<b.z0||cz>b.z1)continue;if(Math.abs(dy)<dist){best=b;dist=Math.abs(dy);}}
+      if(!best)continue;
+      const margin=.038, x0=a.x0-margin,x1=a.x1+margin,z0=a.z0-margin,z1=a.z1+margin;
+      const left=Math.max(x0,best.x0),right=Math.min(x1,best.x1),back=Math.max(z0,best.z0),front=Math.min(z1,best.z1),y=best.y1+.0016;
+      if(right-left<.02||front-back<.02)continue;
+      const base=p.length/3;
+      for(const [x,z] of [[left,back],[right,back],[right,front],[left,front]]){p.push(x,y,z);uv.push((x-x0)/(x1-x0),1-(z-z0)/(z1-z0));}
+      index.push(base,base+2,base+1,base,base+3,base+2);localContacts++;
+    }
+    localContactMesh.geometry.dispose();const g=new THREE.BufferGeometry();g.setAttribute("position",new THREE.Float32BufferAttribute(p,3));g.setAttribute("uv",new THREE.Float32BufferAttribute(uv,2));g.setIndex(index);
+    if(p.length)g.computeBoundingSphere();localContactMesh.geometry=g;localContactMesh.visible=localContacts>0;
+  }
   function matrixChanged(a,b){for(let j=0;j<16;j++)if(a[j]!==b[j])return true;return false;}
   function renderFrame(state){
     const rect=canvas.getBoundingClientRect(),width=Math.max(1,Math.floor(rect.width)),height=Math.max(1,Math.floor(rect.height));
@@ -235,7 +282,7 @@ try {
       meshPool[i].visible=false;
     }
     previousMeshCount=frameMeshes.length;
-    if(shadowDirty){renderer.shadowMap.needsUpdate=true;keyLight.shadow.needsUpdate=true;updateContactShadows();shadowPasses++;}
+    if(shadowDirty){renderer.shadowMap.needsUpdate=true;keyLight.shadow.needsUpdate=true;updateContactShadows();updateLocalContacts();shadowPasses++;}
     for(const surface of surfacePool)surface.visible=false;
     for(let i=0;i<frameSurfaces.length;i++){
       const call=frameSurfaces[i];let mesh=surfacePool[i];
@@ -258,7 +305,7 @@ try {
     renderer.render(scene,camera);
   }
   window.__LABSPACE_THREE_BRIDGE__={beginFrame,setScope,addMesh,addSurface,addLines,renderFrame,renderer,scene,
-    lightingStatus:()=>({quality:quality.name,shadowSize:quality.shadow,pixelRatio:quality.ratio,shadowPasses,frameWalk,frameHonour,meshes:frameMeshes.length})};
+    lightingStatus:()=>({quality:quality.name,shadowSize:quality.shadow,pixelRatio:quality.ratio,shadowPasses,frameWalk,frameHonour,meshes:frameMeshes.length,localContacts})};
   const toggle=document.getElementById("realisticToggle");
   if(toggle){toggle.disabled=false;toggle.title="切换 PBR 写实渲染与原始工程显示";}
   canvas.addEventListener("webglcontextlost",event=>{
