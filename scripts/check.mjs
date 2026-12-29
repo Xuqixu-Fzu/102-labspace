@@ -33,9 +33,9 @@ for(const [key,box] of Object.entries(photoAtlas.rects)){
 // Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'112617a4726f8cd8ba84889fe19fc035c8420a79f3df7f93fc2f4883149c687a',
+ 'src/pbr-renderer.js':'3c03a23f659352abf2168fc21de84b58b23a99bb9ef4ae7a55109b9b725bddab',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'0588b8ad6603e6b832ba508ff4ac6c5047e839de483242296c4395ac962e2f24',
+ 'assets/labspace-pbr-r160.js':'21b8f43039ea5859a062ac5730b7acf3ca882f73207800ee698364ca2c9ef703',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -83,7 +83,26 @@ const core=await read('src/labspace.js');
 // Verify the original protected code separately from the two approved visual-only fixtures.
 const decorPattern=/\n\/\* LABSPACE_DECOR_START \*\/[\s\S]*?\/\* LABSPACE_DECOR_END \*\/\n/g;
 if([...core.matchAll(decorPattern)].length!==1 || !core.includes('function drawRackInfoFixture(o)') || !core.includes('function drawHonourCorner()'))throw new Error('Missing display-only fixtures');
-const protectedCore=core.replace(decorPattern,'')
+// Normalize only the approved PBR-only metadata and scope calls; the exact original geometry/pick/camera hashes below remain unchanged.
+const lightingMetadata=[
+ ['function drawMesh(mesh,model,color,roundBox=true,materialTag=""){','function drawMesh(mesh,model,color,roundBox=true){'],
+ ['addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color,materialTag);','addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color);'],
+ ['drawMesh(m.shell,matrix,color,false,"plastic");','drawMesh(m.shell,matrix,color,false);'],
+ ['drawMesh(m.rim,matrix,transparent?"#a6bec2":shelfTint(color,1.09),false,"plastic");','drawMesh(m.rim,matrix,transparent?"#a6bec2":shelfTint(color,1.09),false);'],
+ ['drawMesh(m.ribs,matrix,transparent?"#a6bec2":shelfTint(color,.91),false,"plastic");','drawMesh(m.ribs,matrix,transparent?"#a6bec2":shelfTint(color,.91),false);'],
+ ['drawMesh(m.lid,matrix,shelfTint(color,1.11),false,"plastic");','drawMesh(m.lid,matrix,shelfTint(color,1.11),false);'],
+ ['drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw+yaw,rx,rz),color,false,color==="#273036"?"rubber":"bare-metal");','drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw+yaw,rx,rz),color,false);'],
+ ['drawMesh(h.mesh,model,h.color,false,"rubber");','drawMesh(h.mesh,model,h.color,false);'],
+ ['    const shading=realisticRendering?window.__LABSPACE_THREE_BRIDGE__:null;\n    shading?.setScope?.("room");drawRoom();if(!walkMode)drawGrid();shading?.setScope?.("wall-fixture");drawStorageWallFixtures();shading?.setScope?.("honour");drawHonourCorner();','    drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();drawHonourCorner();'],
+ ['      shading?.setScope?.(o.type);\n',''],
+ ['bridge.beginFrame({room:[room.w,room.h,room.d],walk:walkMode});','bridge.beginFrame();']
+];
+let approvedLightingCore=core;
+for(const [newCode,oldCode] of lightingMetadata){
+ if(approvedLightingCore.split(newCode).length!==2)throw Error('Expected approved lighting-only metadata: '+newCode);
+ approvedLightingCore=approvedLightingCore.replace(newCode,oldCode);
+}
+const protectedCore=approvedLightingCore.replace(decorPattern,'')
  .replace('drawStorageWallFixtures();drawHonourCorner();','drawStorageWallFixtures();')
  .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');
 // Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.

@@ -57,7 +57,7 @@ try {
  await page.evaluate(()=>{
    const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame;
    let surfaces=[];
-   bridge.beginFrame=function(){surfaces=[];return begin.call(this)};
+   bridge.beginFrame=function(...args){surfaces=[];return begin.apply(this,args)};
    bridge.addSurface=function(art,m,alpha){surfaces.push({pixels:[art.width,art.height],matrix:[...m]});return surface.call(this,art,m,alpha)};
    bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;return render.call(this,state)};
  });
@@ -70,6 +70,19 @@ try {
  assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===385&&f.pixels[1]===131).length,3);
  assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===116&&f.pixels[1]===179).length,10);
  assert(fixtureSurfaces.some(f=>f.pixels[0]===750&&f.pixels[1]===365));
+ // The original full-resolution geometry remains, while the single shadow pass is cached.
+ const lighting=await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus());
+ assert.equal(lighting.quality,'desktop');assert.equal(lighting.shadowSize,2048);
+ assert.equal(lighting.frameHonour,true);assert(lighting.meshes>2400);
+ await page.waitForTimeout(500);
+ const staticShadow=await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().shadowPasses);
+ await page.waitForTimeout(500);
+ assert.equal(await page.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().shadowPasses),staticShadow);
+ await page.locator('[data-view="door"]').click();
+ await page.waitForFunction(before=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().shadowPasses>before,staticShadow);
+ await page.locator('[data-view="3d"]').click();
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
+
  await page.locator('[data-view="door"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15); // hide the doorway plaques with their cutaway wall.
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
@@ -188,6 +201,7 @@ try {
  await page.locator('#walkthroughBtn').click();
  await page.locator('#walkStartBtn').click();
  await page.waitForFunction(()=>labspaceStatus().walk);
+ await page.waitForFunction(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus().frameWalk===true);
  await page.waitForFunction(()=>window.__qaZoomCamera?.fov===75);
  const firstPersonBefore=await page.evaluate(()=>window.__qaZoomCamera);
  await page.mouse.wheel(0,-5000);await page.waitForTimeout(180);
@@ -231,6 +245,10 @@ try {
   p.on('request',r=>{if(!r.url().startsWith('file:')&&!r.url().startsWith('blob:null/'))external.push(r.url());});
   await p.goto(url);
   await ready(p);
+  await p.waitForFunction(()=>window.__LABSPACE_THREE_BRIDGE__?.lightingStatus()?.shadowPasses>0);
+  const lighting=await p.evaluate(()=>window.__LABSPACE_THREE_BRIDGE__.lightingStatus());
+  assert([1024,1536].includes(lighting.shadowSize));
+  assert(lighting.pixelRatio<=1.45);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
   await openPanel(p,'#uiFileMenu');await horizontalFit(p,'#uiFileMenu .ui-menu-panel');
   await p.keyboard.press('Escape');

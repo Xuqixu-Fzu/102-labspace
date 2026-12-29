@@ -512,9 +512,9 @@ function updateCamera(){
 function modelMatrix(x,y,z,w,h,d,yaw=0,rx=0,rz=0){
   return mul(trans(x,y,z),mul(rotY(yaw),mul(rotZ(rz),mul(rotX(rx),scale(w,h,d)))));
 }
-function drawMesh(mesh,model,color,roundBox=true){
+function drawMesh(mesh,model,color,roundBox=true,materialTag=""){
   if(realisticRendering&&window.__LABSPACE_THREE_BRIDGE__){
-    window.__LABSPACE_THREE_BRIDGE__.addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color);return;
+    window.__LABSPACE_THREE_BRIDGE__.addMesh(mesh===cube&&roundBox?roundedCube:mesh,model,color,materialTag);return;
   }
   const p=gl.getAttribLocation(meshProgram,"aPosition"),n=gl.getAttribLocation(meshProgram,"aNormal");
   gl.useProgram(meshProgram);
@@ -2079,10 +2079,10 @@ function makeMoldedCrate(style){
 function drawMoldedCrate(o,x,y,z,w,h,d,color,style="open",transparent=false){
   const m=rackDetailMesh("crate-"+style,()=>makeMoldedCrate(style)),pos=localPos(o,x,y,z);
   const matrix=modelMatrix(...pos,w,h,d,o.yaw);
-  drawMesh(m.shell,matrix,color,false);
-  drawMesh(m.rim,matrix,transparent?"#a6bec2":shelfTint(color,1.09),false);
-  drawMesh(m.ribs,matrix,transparent?"#a6bec2":shelfTint(color,.91),false);
-  if(m.lid)drawMesh(m.lid,matrix,shelfTint(color,1.11),false);
+  drawMesh(m.shell,matrix,color,false,"plastic");
+  drawMesh(m.rim,matrix,transparent?"#a6bec2":shelfTint(color,1.09),false,"plastic");
+  drawMesh(m.ribs,matrix,transparent?"#a6bec2":shelfTint(color,.91),false,"plastic");
+  if(m.lid)drawMesh(m.lid,matrix,shelfTint(color,1.11),false,"plastic");
 }
 // Axis is local Y. A closed radial section gives genuine annular holes and metallic shoulders.
 function makeRackTurned(profile,segments=32){
@@ -2106,7 +2106,7 @@ function makeRackTurned(profile,segments=32){
 function rackTurned(key,profile,segments=32){return rackDetailMesh("turn-"+key,()=>makeRackTurned(profile,segments));}
 function rackMetal(o,mesh,x,y,z,r,h,color,rx=0,rz=0,yaw=0){
   const pt=localPos(o,x,y,z);
-  drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw+yaw,rx,rz),color,false);
+  drawMesh(mesh,modelMatrix(...pt,r,h,r,o.yaw+yaw,rx,rz),color,false,color==="#273036"?"rubber":"bare-metal");
 }
 const metalPalette={steel:"#b8c3c7",chrome:"#d7e0e1",dark:"#5d686c",brass:"#c0a568",rubber:"#273036"};
 function rackNutMesh(){
@@ -2276,7 +2276,7 @@ function renderPumpHoseRack(o){
       Math.atan2(delta[2],Math.hypot(delta[0],delta[1])),Math.atan2(-delta[0],delta[1])),c,false);
   };
   hoseRackGeometry.forEach(h=>{
-    drawMesh(h.mesh,model,h.color,false);
+    drawMesh(h.mesh,model,h.color,false,"rubber");
     for(const e of h.ends){
       const point=t=>e.point.map((v,i)=>v+e.dir[i]*t);
       rod(point(-.009),point(.030),h.r*1.32,metalPalette.steel,sleeve);
@@ -3849,9 +3849,11 @@ function drawSceneFrame(){
   try{
     resize();updateCamera();
     gl.clearColor(.91,.935,.955,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
-    drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();drawHonourCorner();
+    const shading=realisticRendering?window.__LABSPACE_THREE_BRIDGE__:null;
+    shading?.setScope?.("room");drawRoom();if(!walkMode)drawGrid();shading?.setScope?.("wall-fixture");drawStorageWallFixtures();shading?.setScope?.("honour");drawHonourCorner();
     objects.forEach(o=>{
       if(!isObjectEffectivelyVisible(o))return;
+      shading?.setScope?.(o.type);
       try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){
         console.error("Object render failed:",o.id,e);
         if(o.type==="rig")drawSteeringRigFallback(o);
@@ -3868,7 +3870,7 @@ function render(now=0){
   const bridge=window.__LABSPACE_THREE_BRIDGE__;
   if(realisticRendering&&bridge){
     try{
-      bridge.beginFrame();
+      bridge.beginFrame({room:[room.w,room.h,room.d],walk:walkMode});
       drawSceneFrame();
       bridge.renderFrame(getThreeCameraState());
     }catch(error){
