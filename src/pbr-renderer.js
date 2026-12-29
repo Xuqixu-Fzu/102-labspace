@@ -131,8 +131,12 @@ try {
     if(materialCache.has(cacheKey))return materialCache.get(cacheKey);
     const color=new THREE.Color(key);
     if(tag==="room-window-glass"){
-      const material=new THREE.MeshPhysicalMaterial({color,roughness:.19,metalness:.04,envMapIntensity:.58,
-        clearcoat:.82,clearcoatRoughness:.22,transparent:true,opacity:.20,depthWrite:false,side:THREE.FrontSide});
+      const material=new THREE.MeshPhysicalMaterial({color,roughness:.08,metalness:0,envMapIntensity:.30,
+        clearcoat:.25,clearcoatRoughness:.12,transparent:true,opacity:.055,depthWrite:false,side:THREE.FrontSide});
+      materialCache.set(cacheKey,material);return material;
+    }
+    if(tag==="window-landscape-ground"){
+      const material=new THREE.MeshBasicMaterial({color,toneMapped:false,side:THREE.FrontSide});
       materialCache.set(cacheKey,material);return material;
     }
     const raw=key.replace("#","");
@@ -281,7 +285,7 @@ try {
       const caster=call.scope!=="room"&&!material.transparent&&call.color!=="#ffe1a5";
       const changed=mesh.geometry!==geometry||matrixChanged(mesh.matrix.elements,call.matrix);
       if((mesh.castShadow||caster)&&(!mesh.visible||changed||mesh.castShadow!==caster||mesh.material!==material))shadowDirty=true;
-      mesh.geometry=geometry;mesh.material=material;mesh.castShadow=caster;mesh.receiveShadow=call.tag!=="room-window-glass";
+      mesh.geometry=geometry;mesh.material=material;mesh.castShadow=caster;mesh.receiveShadow=call.tag!=="room-window-glass"&&call.tag!=="window-landscape-ground";
       if(changed){mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;}
       mesh.visible=true;
     }
@@ -295,7 +299,7 @@ try {
     for(let i=0;i<frameSurfaces.length;i++){
       const call=frameSurfaces[i];let mesh=surfacePool[i];
       if(!mesh){mesh=new THREE.Mesh(surfaceGeometry);mesh.matrixAutoUpdate=false;mesh.castShadow=false;mesh.receiveShadow=true;surfacePool.push(mesh);scene.add(mesh);}
-      mesh.material=surfaceMaterial(call.art,call.alpha,call.kind);mesh.receiveShadow=call.kind!=="window-backdrop";mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
+      mesh.material=surfaceMaterial(call.art,call.alpha,call.kind);mesh.receiveShadow=call.kind!=="window-backdrop"&&call.kind!=="window-tree";mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
     }
     for(const line of linePool)line.visible=false;
     for(let i=0;i<frameLines.length;i++){

@@ -541,7 +541,7 @@ function drawMesh(mesh,model,color,roundBox=true,materialTag=""){
   const windowGlass=materialTag==="room-window-glass",roomFinish=materialTag==="room-finish",rgba=hexColor(color);
   if(roomFinish)gl.uniform1f(gl.getUniformLocation(meshProgram,"uRoomFinish"),1);
   if(windowGlass){
-    rgba[3]=.19;gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+    rgba[3]=.055;gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
   }
   gl.uniform4fv(gl.getUniformLocation(meshProgram,"uColor"),rgba);
@@ -3820,7 +3820,7 @@ function drawStorageWallFixtures(){
 
 /* LABSPACE_WINDOW_START */
 const ROOM_WALL_WHITE="#f6f7f7",ROOM_CEILING_WHITE="#ffffff",ROOM_FLOOR_BLUE="#b6d3e6";
-const WINDOW_FRAME="#a7b8c2",WINDOW_GLAZING="#d9edf6";
+const WINDOW_FRAME="#a7b8c2",WINDOW_GLAZING="#f8fcff";
 function pumpWindowPlan(d,h){
   // Doorway is -X; its opposite wall is +X, spanning the entire room depth (Z).
   // The 80% target is clear glass, NOT rough opening including aluminum frame.
@@ -3840,37 +3840,96 @@ function pumpWindowVisible(){
   return walkMode||(camera.pitch<1.35&&viewMode!=="top"&&Math.sin(camera.yaw)<.20);
 }
 function outdoorDaylightArt(){
-  return decorCanvas("window-daylight-schematic",1200,500,(g,w,h)=>{
-    // Neutral illustrative daylight, not a photograph or claim about the real outside surroundings.
+  return decorCanvas("window-daylight-distant",1600,640,(g,w,h)=>{
+    // Illustrative daylight, with the horizon at ground level on a distant world-space plane.
     const sky=g.createLinearGradient(0,0,0,h);
-    sky.addColorStop(0,"#afcfe6");sky.addColorStop(.52,"#dceaf2");sky.addColorStop(.77,"#f2f5f4");sky.addColorStop(1,"#d5ded8");
+    sky.addColorStop(0,"#a7cde7");sky.addColorStop(.60,"#d3e8f3");sky.addColorStop(.77,"#eef4f1");sky.addColorStop(1,"#c4d1b5");
     g.fillStyle=sky;g.fillRect(0,0,w,h);
     for(const [x,y,rx,ry] of [[.17,.20,.22,.095],[.68,.15,.24,.12],[.94,.37,.20,.07]]){
       g.save();g.translate(x*w,y*h);g.scale(rx*w,ry*h);
-      const cloud=g.createRadialGradient(0,0,0,0,0,1);cloud.addColorStop(0,"rgba(255,255,255,.28)");cloud.addColorStop(1,"rgba(255,255,255,0)");
+      const cloud=g.createRadialGradient(0,0,0,0,0,1);cloud.addColorStop(0,"rgba(255,255,255,.35)");cloud.addColorStop(1,"rgba(255,255,255,0)");
       g.fillStyle=cloud;g.fillRect(-1,-1,2,2);g.restore();
     }
-    // A restrained horizon provides a readable landscape silhouette through the clear panes.
-    g.fillStyle="#c5d6d0";g.beginPath();g.moveTo(0,h*.86);
-    for(let i=0;i<=60;i++){const x=w*i/60,y=h*(.865+.027*Math.sin(i*.35)+.013*Math.cos(i*.72));g.lineTo(x,y);}
-    g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fill();
-    g.fillStyle="#bdcdc4";g.beginPath();g.moveTo(0,h*.93);
-    for(let i=0;i<=100;i++){const x=w*i/100,y=h*(.935+.011*Math.sin(i*.77)+.008*Math.cos(i*.29));g.lineTo(x,y);}
-    g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fill();
+    for(const [base,color,amp] of [[.72,"#b6c8b0",.022],[.77,"#abbda4",.013]]){
+      g.fillStyle=color;g.beginPath();g.moveTo(0,h*base);
+      for(let i=0;i<=110;i++){const x=w*i/110,y=h*(base+amp*Math.sin(i*.17)+amp*.45*Math.cos(i*.41));g.lineTo(x,y);}
+      g.lineTo(w,h);g.lineTo(0,h);g.closePath();g.fill();
+    }
   });
 }
+function outdoorTreeArt(seed){
+  return decorCanvas("window-tree-v1-"+seed,512,640,(g,w,h)=>{
+    let state=seed>>>0;
+    const rand=()=>{state=(Math.imul(1664525,state)+1013904223)>>>0;return state/4294967296;};
+    const range=(a,b)=>a+(b-a)*rand();
+    const pick=list=>list[Math.floor(rand()*list.length)];
+    const cx=w*(.48+range(-.045,.045)),base=h-7,top=range(90,137),bend=range(-20,20);
+    const bark=["#736757","#8c806a","#9a8a72"];
+    function branch(x1,y1,x2,y2,r1,r2,color){
+      const dx=x2-x1,dy=y2-y1,L=Math.hypot(dx,dy)||1,nx=-dy/L,ny=dx/L;
+      g.fillStyle=color;g.beginPath();g.moveTo(x1+nx*r1,y1+ny*r1);g.lineTo(x2+nx*r2,y2+ny*r2);g.lineTo(x2-nx*r2,y2-ny*r2);g.lineTo(x1-nx*r1,y1-ny*r1);g.closePath();g.fill();
+    }
+    const midX=cx+bend*.40,midY=h*.58,tipX=cx+bend;
+    branch(cx,base,midX,midY,12,7,bark[0]);branch(midX,midY,tipX,top,7,1,bark[1]);
+    branch(cx-5,base,midX-3,midY,2.2,1.4,bark[2]);
+    const crowns=[];
+    // Small overlapping, irregular leaf masses rooted at distinct branching points.
+    for(let k=0;k<11;k++){
+      const side=k%2?1:-1,level=Math.floor(k/2),fy=range(.30,.46)+level*.055;
+      const rootX=cx+bend*(1-fy),rootY=h*fy,ex=cx+side*range(62,151)*(1-level*.055),ey=rootY-range(76,149);
+      const elbowX=rootX+(ex-rootX)*.56,elbowY=rootY+(ey-rootY)*.52;
+      branch(rootX,rootY,elbowX,elbowY,4.3-level*.26,2.4,bark[0]);
+      branch(elbowX,elbowY,ex,ey,2.4,.65,bark[1]);
+      for(let j=0;j<2;j++){
+        const tx=ex+range(-44,44),ty=ey+range(-39,36);
+        branch(elbowX,elbowY,tx,ty,1.55,.45,bark[1]);
+        crowns.push({x:tx,y:ty,rx:range(48,76),ry:range(36,56)});
+      }
+    }
+    for(let k=0;k<6;k++)crowns.push({x:tipX+range(-92,92),y:top+range(-24,100),rx:range(45,72),ry:range(40,66)});
+    g.save();
+    // Work back to front with varied olive/spring-green tones and fine light flecks.
+    const deep=["#48633d","#566f43","#617b49","#6d854d"],light=["#758e53","#88a061","#9aaf70","#6d8c50"];
+    for(const c of crowns.sort((a,b)=>a.y-b.y)){
+      for(let j=0;j<430;j++){
+        const a=rand()*Math.PI*2,r=Math.sqrt(rand()),rough=1+.10*Math.sin(a*5+seed)+.055*Math.cos(a*9);
+        const px=c.x+Math.cos(a)*r*c.rx*rough,py=c.y+Math.sin(a)*r*c.ry*rough;
+        const sun=(1-(py-c.y+c.ry)/(2*c.ry))*.65+(1-(px-c.x+c.rx)/(2*c.rx))*.35;
+        g.fillStyle=rand()<Math.max(.14,sun*.72)?pick(light):pick(deep);
+        g.globalAlpha=range(.78,1);
+        g.beginPath();g.ellipse(px,py,range(1.6,5.7),range(1.0,3.8),range(-1.2,1.2),0,Math.PI*2);g.fill();
+      }
+    }
+    g.restore();
+  });
+}
+function drawFirstPersonOutdoors(){
+  // No exterior geometry, textures or tree draw calls in orbit, top or third-person views.
+  if(!walkMode||walkCamera.view!=="first")return;
+  const x=room.w/2;
+  // The backdrop is distant; separate tree planes occupy staggered world positions for real parallax.
+  drawDecorSurface(outdoorDaylightArt(),x+28,7.5,0,room.d+72,30,-Math.PI/2,false,"window-backdrop");
+  drawMesh(cube,modelMatrix(x+14.04,-.085,0,28,.15,room.d+72),"#a0b68b",false,"window-landscape-ground");
+  const trees=[
+    {offset:10.2,z:-6.8,h:4.85,w:3.88,seed:8274},
+    {offset:7.4,z:4.95,h:4.55,w:3.64,seed:1461},
+    {offset:5.6,z:-3.60,h:4.75,w:3.80,seed:9273},
+    {offset:4.25,z:1.85,h:3.80,w:3.04,seed:4481},
+    {offset:2.75,z:-.75,h:4.25,w:3.40,seed:1296}
+  ];
+  for(const t of trees)drawDecorSurface(outdoorTreeArt(t.seed),x+t.offset,t.h/2-.01,t.z,t.w,t.h,-Math.PI/2,true,"window-tree");
+}
 function windowGlassSheen(){
-  return decorCanvas("room-window-sheen",128,128,(g,w,h)=>{
+  return decorCanvas("room-window-sheen-clear",128,128,(g,w,h)=>{
     g.clearRect(0,0,w,h);
-    const sheen=g.createLinearGradient(0,0,w,h);sheen.addColorStop(0,"rgba(255,255,255,.17)");
-    sheen.addColorStop(.27,"rgba(255,255,255,.015)");sheen.addColorStop(.72,"rgba(255,255,255,.015)");sheen.addColorStop(1,"rgba(255,255,255,.10)");
+    const sheen=g.createLinearGradient(0,0,w,h);sheen.addColorStop(0,"rgba(255,255,255,.035)");
+    sheen.addColorStop(.27,"rgba(255,255,255,0)");sheen.addColorStop(.72,"rgba(255,255,255,0)");sheen.addColorStop(1,"rgba(255,255,255,.023)");
     g.fillStyle=sheen;g.fillRect(0,0,w,h);
   });
 }
 function drawPumpWindowWall(){
   const p=pumpWindowPlan(room.d,room.h),x=room.w/2,h=room.h;
-  // Outside art is clipped by the real wall and sits behind the transparent opening.
-  drawDecorSurface(outdoorDaylightArt(),x+.092,p.bottom+p.openH/2,0,p.openW,p.openH,-Math.PI/2,false,"window-backdrop");
+  drawFirstPersonOutdoors();
   for(const z of [-(room.d-p.side)/2,(room.d-p.side)/2])drawRoomBox(x,h/2,z,.14,h,p.side,ROOM_WALL_WHITE);
   drawRoomBox(x,p.bottom/2,0,.14,p.bottom,p.openW,ROOM_WALL_WHITE);
   drawRoomBox(x,h-p.top/2,0,.14,p.top,p.openW,ROOM_WALL_WHITE);

@@ -136,12 +136,12 @@ try {
  // Display fixtures render through real entry point without adding any inventory objects.
  await page.evaluate(()=>{
    const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame,add=bridge.addMesh,scope=bridge.setScope;
-   let surfaces=[],panes=[],sky=[],architecture=[],where="";
-   bridge.beginFrame=function(...args){surfaces=[];panes=[];sky=[];architecture=[];return begin.apply(this,args)};
+   let surfaces=[],panes=[],sky=[],trees=[],ground=[],architecture=[],where="";
+   bridge.beginFrame=function(...args){surfaces=[];panes=[];sky=[];trees=[];ground=[];architecture=[];return begin.apply(this,args)};
    bridge.setScope=function(s){where=s;return scope.call(this,s)};
-   bridge.addSurface=function(art,m,alpha,kind){const item={pixels:[art.width,art.height],matrix:[...m]};if(kind==="window-backdrop")sky.push(item);else surfaces.push(item);return surface.call(this,art,m,alpha,kind)};
-   bridge.addMesh=function(src,m,color,tag){if(tag==="room-window-glass")panes.push([...m]);else if(where==="room")architecture.push({color,matrix:[...m]});return add.call(this,src,m,color,tag)};
-   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,architecture};return render.call(this,state)};
+   bridge.addSurface=function(art,m,alpha,kind){const item={pixels:[art.width,art.height],matrix:[...m]};if(kind==="window-backdrop")sky.push(item);else if(kind==="window-tree")trees.push(item);else surfaces.push(item);return surface.call(this,art,m,alpha,kind)};
+   bridge.addMesh=function(src,m,color,tag){if(tag==="room-window-glass")panes.push([...m]);else if(tag==="window-landscape-ground")ground.push([...m]);else if(where==="room")architecture.push({color,matrix:[...m]});return add.call(this,src,m,color,tag)};
+   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;window.__qaWalkRendered=state;window.__qaWindow={panes,sky,trees,ground,architecture};return render.call(this,state)};
  });
  await page.locator('[data-view="3d"]').click();
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
@@ -169,11 +169,11 @@ try {
  await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15&&window.__qaWindow?.panes.length===12); // hide the doorway plaques with their cutaway wall.
  const windowQA=await page.evaluate(()=>{
    const q=window.__qaWindow,bridge=window.__LABSPACE_THREE_BRIDGE__;
-   const material=bridge.scene.children.filter(m=>m.isMesh&&m.visible&&m.material?.isMeshPhysicalMaterial&&m.material?.transparent&&Math.abs(m.material.opacity-.20)<.001);
-   return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,transparent:material.length===12&&material.every(m=>!m.castShadow&&!m.receiveShadow&&!m.material.depthWrite),
+   const material=bridge.scene.children.filter(m=>m.isMesh&&m.visible&&m.material?.isMeshPhysicalMaterial&&m.material?.transparent&&Math.abs(m.material.opacity-.055)<.001);
+   return {count:q.panes.length,area:q.panes.reduce((a,m)=>a+Math.abs(m[5]*m[10]),0),x:q.panes.every(m=>Math.abs(m[12]-3.788)<1e-5),sky:q.sky.length,trees:q.trees.length,ground:q.ground.length,transparent:material.length===12&&material.every(m=>!m.castShadow&&!m.receiveShadow&&!m.material.depthWrite),
       floor:q.architecture.some(a=>a.color==="#b6d3e6"&&a.matrix[13]<0),walls:q.architecture.some(a=>a.color==="#f6f7f7")};
  });
- assert(windowQA.count===12&&Math.abs(windowQA.area-32.256)<1e-4&&windowQA.x&&windowQA.sky===1&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
+ assert(windowQA.count===12&&Math.abs(windowQA.area-32.256)<1e-4&&windowQA.x&&windowQA.sky===0&&windowQA.trees===0&&windowQA.ground===0&&windowQA.transparent&&windowQA.floor&&windowQA.walls);
  assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
 
 
@@ -189,6 +189,9 @@ try {
  assert.equal(start.footY,0);
  assert(await page.evaluate(()=>window.__qaWindow.panes.length===12&&window.__qaWindow.architecture.some(r=>r.color==="#ffffff"&&r.matrix[13]>=4.2)));
  assert.equal(await page.evaluate(()=>window.__qaWalkRendered.position[1]),1.56);
+ await page.waitForFunction(()=>window.__qaWindow.trees.length===5&&window.__qaWindow.sky.length===1&&window.__qaWindow.ground.length===1);
+ const landscapeQA=await page.evaluate(()=>({first:window.__qaWindow.trees.length,depths:new Set(window.__qaWindow.trees.map(t=>t.matrix[12])).size,allOutdoor:window.__qaWindow.trees.every(t=>t.matrix[12]>3.79)}));
+ assert(landscapeQA.first===5&&landscapeQA.depths===5&&landscapeQA.allOutdoor);
  assert.match(await page.locator('.walk-hud-title').innerText(),/1\.56 m/);
  const lockedWalk=await page.evaluate(()=>document.pointerLockElement?.id==="scene");
  const cx=Math.floor(page.viewportSize().width*.5),cy=Math.floor(page.viewportSize().height*.5);
@@ -307,7 +310,7 @@ try {
  await moveAxis("w","x",-2.50,1);await moveAxis("d","z",2.47,1);
  await jumpTo(-1.30);
  const blueTop=await landAt(.55,"pump-platform-black-deck");
- await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="third"&&window.__qaWalkRendered?.avatar===true);
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="third"&&window.__qaWalkRendered?.avatar===true&&window.__qaWindow.trees.length===0&&window.__qaWindow.sky.length===0&&window.__qaWindow.ground.length===0); landscapeQA.third=true;
  const blueThird=await pose();assert.equal(blueThird.footY,blueTop.footY);assert.equal(blueThird.x,blueTop.x);assert.equal(blueThird.z,blueTop.z);
  await page.keyboard.down("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.20);assert.equal((await pose()).footY,blueTop.footY);
  await page.keyboard.up("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.70);
@@ -317,13 +320,13 @@ try {
    assert.equal((await pose()).footY,blueTop.footY);
    await page.locator('#walkResumeBtn').click();await page.waitForFunction(()=>!!document.pointerLockElement);
  }
- await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first");
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first"&&window.__qaWindow.trees.length===5); landscapeQA.returnFirst=true;
  await moveAxis("s","x",-2.58,-1);await landAt(0,"floor");
  await moveAxis("a","z",-1.64,-1);await moveAxis("w","x",-.10,1);await jumpTo(.50);
  const deskTop=await landAt(.80,"computer-desk");
  await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="third"&&window.__qaWalkRendered?.avatar===true);
  assert.equal((await pose()).footY,deskTop.footY);
- await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first");
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first"&&window.__qaWindow.trees.length===5); landscapeQA.returnFirst=true;
  await moveAxis("s","x",-.10,-1);await landAt(0,"floor");
  if(await page.evaluate(()=>!!document.pointerLockElement)){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();
@@ -513,7 +516,7 @@ try {
  }
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  const progressiveStartup=await verifyProgressiveStartup(browser);
- const report={status,gl,narrow,external,errors,walkthroughQA,windowQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
+ const report={status,gl,narrow,external,errors,walkthroughQA,windowQA,landscapeQA,progressiveStartup,automaticCAD:true,addUndoRedo:true,fileRoundTrip:true,walk:true,storageMigration:true,wheelZoom:{nearDistance:.8,farDistance:35,reset:true,walkUnchanged:true}};
  await writeFile(new URL('ui-lookup-browser-check.json',qa),JSON.stringify(report,null,2));
  console.log(JSON.stringify(report));
 } finally {

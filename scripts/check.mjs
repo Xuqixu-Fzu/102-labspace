@@ -33,9 +33,9 @@ for(const [key,box] of Object.entries(photoAtlas.rects)){
 // Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'92589ef0a99dbd0c109e44ca363584707e42cbf8a17a84aa954d8f9b15c02c6f',
+ 'src/pbr-renderer.js':'2b5099105a9be0539d00b2e535a2c9250699e708c9a840a65d52a699a2d645e0',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'652ae5842abf88a61ae54829b70731023b1de4e303dd5195d5aa601427906aa6',
+ 'assets/labspace-pbr-r160.js':'ac62a9021935bcfb3903c4a995804d0a9c2be878f099393f99eb61869f8c2fc0',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -151,7 +151,7 @@ approvedLightingCore=approvedLightingCore.replace(/function drawWalkAvatar\(\)\{
 // all existing unrelated renderer/geometry guards.
 const envelopeStart=approvedLightingCore.indexOf("/* LABSPACE_WINDOW_START */"),envelopeEnd=approvedLightingCore.indexOf("function drawLines(",envelopeStart);
 const newEnvelope=approvedLightingCore.slice(envelopeStart,envelopeEnd);
-if(envelopeStart<0||digest(newEnvelope)!=="ef5159f2e4a6a4c710ccadbb71881530f241a84675dd977f83bcab8107781a38")throw Error("Approved window wall differs.");
+if(envelopeStart<0||digest(newEnvelope)!=="e25b813ddd1a4643d4bf5462d2fe639934b90acd41cbd161c8ae04f60d6687c0")throw Error("Approved window wall differs.");
 const planStart=newEnvelope.indexOf("function pumpWindowPlan("),planEnd=newEnvelope.indexOf("function pumpWindowVisible(",planStart);
 const windowPlan=runInNewContext(newEnvelope.slice(planStart,planEnd)+"\npumpWindowPlan("+layout.room.d+","+layout.room.h+")");
 if(windowPlan.panes.length!==12||Math.abs(windowPlan.wallArea-40.32)>1e-9||Math.abs(windowPlan.glassArea-32.256)>1e-9||
@@ -159,6 +159,15 @@ if(windowPlan.panes.length!==12||Math.abs(windowPlan.wallArea-40.32)>1e-9||Math.
    windowPlan.panes.some(p=>Math.abs(p.z)+p.w/2>windowPlan.openW/2||p.y-p.h/2<windowPlan.bottom||p.y+p.h/2>windowPlan.bottom+windowPlan.openH))
  throw Error("Invalid window geometry: "+JSON.stringify(windowPlan));
 console.log("Clear +X window area "+windowPlan.glassArea.toFixed(3)+"/"+windowPlan.wallArea.toFixed(3)+" m², "+windowPlan.panes.length+" panes.");
+// Render-only landscape is strictly gated by the actual walkthrough view. Exercise the
+// production function with render-call spies; geometry and collision checks above remain exact.
+const landscapeSource=newEnvelope.slice(newEnvelope.indexOf("function drawFirstPersonOutdoors("),newEnvelope.indexOf("function windowGlassSheen("));
+const landscapeQA=runInNewContext(landscapeSource+"\nfunction drawDecorSurface(art,x,y,z,w,h,yaw,alpha,kind){calls.push({kind,x,z});}function drawMesh(mesh,m,color,flag,kind){calls.push({kind,x:m[0]});}const cases=[];for(const [walk,view] of [[false,'first'],[true,'third'],[true,'first'],[true,'third'],[false,'first']]){walkMode=walk;walkCamera.view=view;calls=[];drawFirstPersonOutdoors();cases.push(calls.slice());}cases",{
+  room:{w:layout.room.w,d:layout.room.d},walkMode:false,walkCamera:{view:"first"},calls:[],cube:{},Math,
+  outdoorDaylightArt:()=>"sky",outdoorTreeArt:i=>i,modelMatrix:(...m)=>m
+});
+if(landscapeQA.map(c=>c.length).join(",")!=="0,0,7,0,0"||
+  landscapeQA[2].filter(c=>c.kind==="window-tree"&&c.x>layout.room.w/2).length!==5)throw Error("Landscape escaped first-person mode");
 const priorRoomDrawing=`function drawRoom(){
   drawRoomBox(0,-.12,0,room.w,.24,room.d,"#9ba3a3");
   const wallH=room.h;
