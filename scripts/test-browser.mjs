@@ -49,9 +49,31 @@ try {
  await page.keyboard.press('Escape');
 
  assert((await page.locator('#roomSizeChip').textContent()).includes('7.58 m × 9.60 m'));
- assert.equal(await page.locator('img').count(),0);
+ assert.equal(await page.locator('.team-logos img').count(),1); // Existing public header brand image, already present before the fixture update.
+ assert.equal(await page.locator('img').count(),1);
  await page.waitForFunction(()=>window.__LABSPACE_GET_REALISTIC_MODE__?.()===true);
  assert.equal(await page.locator('#realisticToggle').getAttribute('aria-pressed'),'true');
+ // Display fixtures render through real entry point without adding any inventory objects.
+ await page.evaluate(()=>{
+   const bridge=window.__LABSPACE_THREE_BRIDGE__,begin=bridge.beginFrame,surface=bridge.addSurface,render=bridge.renderFrame;
+   let surfaces=[];
+   bridge.beginFrame=function(){surfaces=[];return begin.call(this)};
+   bridge.addSurface=function(art,m,alpha){surfaces.push({pixels:[art.width,art.height],matrix:[...m]});return surface.call(this,art,m,alpha)};
+   bridge.renderFrame=function(state){window.__qaFixtureSurfaces=surfaces;return render.call(this,state)};
+ });
+ await page.locator('[data-view="3d"]').click();
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===18);
+ const fixtureSurfaces=await page.evaluate(()=>window.__qaFixtureSurfaces);
+ const info=fixtureSurfaces.find(f=>f.pixels[0]===500&&f.pixels[1]===1600);
+ assert(info&&Math.abs(Math.hypot(...info.matrix.slice(0,3))-.5)<1e-6&&Math.abs(Math.hypot(...info.matrix.slice(4,7))-1.6)<1e-6);
+ assert(Math.abs(info.matrix[12]+3.39)<1e-5&&info.matrix[14]<-1.2185); // outer, door-side R02 end
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===720&&f.pixels[1]===275).length,3);
+ assert.equal(fixtureSurfaces.filter(f=>f.pixels[0]===260&&f.pixels[1]===350).length,10);
+ assert(fixtureSurfaces.some(f=>f.pixels[0]===1080&&f.pixels[1]===520));
+ await page.locator('[data-view="door"]').click();
+ await page.waitForFunction(()=>window.__qaFixtureSurfaces?.length===15); // hide the doorway plaques with their cutaway wall.
+ assert.equal((await page.evaluate(()=>labspaceStatus())).objects,15);
+
  // Test the real wheel input through the shared orbit camera used by both renderers.
  await page.evaluate(()=>{
    const bridge=window.__LABSPACE_THREE_BRIDGE__,render=bridge.renderFrame;

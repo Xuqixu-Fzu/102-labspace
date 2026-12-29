@@ -3105,6 +3105,213 @@ function drawRoomBox(x,y,z,w,h,d,color,yaw=0,rx=0,rz=0){
   drawMesh(cube,modelMatrix(x,y,z,w,h,d,yaw,rx,rz),color,false);
 }
 
+
+/* LABSPACE_DECOR_START */
+/* Fixed display fixtures, 2026-12-29. These are visual attachments, not inventory locations.
+ * All art is drawn locally; no staff photographs or certificate contents are published.
+ * The R02 panel follows its parent rack; the wall exhibits follow the room corner. */
+const labDecorArt = new Map();
+const labDecorGLTextures = new WeakMap();
+// Cropped RGBA pixels from the existing public assets/lab102-team-brand.png emblem.
+const labDecorLogo=document.createElement("canvas");labDecorLogo.width=33;labDecorLogo.height=35;
+const labDecorLogoData=Uint8ClampedArray.from(atob("///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////9/P/75uf/9tPT//LIyf/zy8v/+NnZ//7z8//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////54uL/5omK/9tiY//kgYP/76Om/+yzsv/tsK//7JeX/99scf/fYWT/8LKy//339//////////////////////////////////////////////////////////////////////////////////////////////////99vf/88nJ/+idnv/kkpP/9tza//77+v/69fP/14uL/+vf4P/crar/5bW3/+zc3f/uxcX/6q6u/+aLi//usa//+ODg///9/f////////////////////////////////////////////////////////////////////////////zx8f/ol5n/7raz/+Ooqv/jy8z//f38//3//f/+/Pr/0nFx/+jc2//Xvr7/4ZmX/+Oppf/kqan/68C+/+C6t//xzcv/6JiZ//G8u////////////////////////////////////////////////////////////////////v7/++rq/+F2df/ltLL/57O1/+3AwP/rv77/49fY//rx8P/14eP/47e3/+Opqf/hqar/6cbH/+GpqP/y3dv/5rGy/+nJyf/sxsD/2qem/+aRkP/qn53//vn5///////////////////////////////////////////////////////33d3/6JGR/+/Jyv/ms7D/5q6w/+S1tP/dqqr/6r6+/+Oho//jfH3/63Nz//J0dP/wdHT/53R2/+GGh//ms7P/4re2//DV1//Uf3r/48fF/+3My//jnp7/66qq//78/f////////////////////////////////////////////76+v/nl5b/6sTA/9h4c//quLf/5cLC/9uhoP/ptbL/5lpd//QeHv/7Dw3//AUF//wDAv/8AwP//AgI//oTFP/tKyf/646N/9yioP/fsbH/4LO0/9dmZv/blpf/56Si/++3tf////////////////////////////////////////7+/+qiov/pr6z/3ZGS/9uQkP/doZ7/2p6h/+2Ulf/vJyr//AUC//0CAv/8AgH//gEB//4BAf/+AQH//wEB//4BAv/9AgL/9gkH/+5eW//ioqH/3qmq/9Z9fv/rxsP/8NjX/955df/119f/////////////////////////////////9dHR/+WLiP/lubj/68zM/+Cnpv/hra//5n58//AaGv/4Bgb/+gQE//oEBf/6BAT/+gQE//sDA//5BAP/+gQD//oFA//6BQP/+wUE//gGB//tOjz/4pya/96vr//csLH/2Jyc//fn5P/llpT//PT0/////////////////////////f3/5YmG//rx8P/Sl5X/2aei/9yvrv/ihob/5j0///bOy//1zsz/9c3P//TMzf/zzcv/87y8/+5ZV//vs7X/78DE//DAwP/vv73/77y7/+65uP/uo6H/6VBO/9aOjP/nxsT/7sHB/8pucP/st7L/9M/N///////////////////////33Nv/7a6r/+rd3v/u397/3a+u/9yYlf/yPz7/8B0c/+xvbP/tb2//7m5t/+5ubP/tbmr/7mVl/+82Nv/oenj/9ujo//7+/v///v///v3+/+uysP/kg37/7ExK/++Ojf/UlpX/46up//fk5f/jtbP/7rCu///////////////////////2zM3/6Kqr/9uBgv/gsrH/0pqZ/+2Yl//5CAr/8kE///nBwP/5wsL/+8HC//rBwf/5wb//966s/+xKSv/2tLP/34qK//rm5f/++vn/77q6/+6wsf/mj5D/6Wdk/+wjJP/pvrz/2aCg/9d6ef/fpqj/5YqJ///////////////////////utLL/783M//ry8//x0tD/4K6s/+lCQf/+AwH/8UpL//bf3v/46uj//v7+//z19P/34+T/9MvL/+hdW//77ez/5kdH//AoLP/uNjn/7R8g//fBwf/rrrD/62Fe//UhHv/mhYD/5L28//36+f/15uj/55WS//zv7v/////////////////soJ7/6Kyt/+KYmf/nwsH/68bH//AODP//AwH/7ycn/+qop//knJn///7+//C9u//lkJH/6qCi/+lKSf/42df/9s/N//jDxP/4w8X/98TC//rn5v/tgIH/+AcF//wFBP/pS0n/6cTC/+Wrq//nqKn/7a2s//O/vf/////////////////tlJP//fT0//3z8//tysf/6rCu//gGAv/+AwH/7jIw//729v/prar//v7+//CysP/zvLr//OXm//ArKv/0Gx3/63p9//LGxv/319f/7qWl/+lCR//5DAr//gQB//wDAf/yNDf/6bm4//bp6f/06en/8MbH/+ufm//////////////////pi4j//O7u//ne3//z1dL/7aWi//oFAv/+AwH/7jMx//729v/nrKj//v7+//CysP/zvLr/+efn/+lYV//0XWD/8l9d/+1gYP/rYWD/715e//NcXf/zUlL/+Q0K//4BAv/1NTX/6rm3//vt7f/61dX/99HQ/+mUkf/////////////////slZT/84uL//I7Pf/twr//67az//YHBv/+AwL/7jIz//729P/nrKj//v7+//CysP/zu7r/9+jn/+iopP/14N//7ISD//Cpqv/x29n/7Ht7/++srv/85uX/8xwa//4BAf/yOzv/8MrH/+6jpP/yRkX/8rKx/+6mof/////////////////toKD/9sfH//KjpP/14eD/8szK//ANC//+AwL/7jI0//729P/nq6f//v7+//Cyr//zu7r/9+jn/+eopP/ux8n/9RIQ//FbWP/tvL//9REO//Bsaf/85+b/9B0a//4CAf/yXFr/8tPT//729v/5zc3/8be3//XEwf/////////////////zvLr/+Nzb///////9+fn/5bW0//FWVv/+BAL/7jMx//729v/oqqf//v7+//Cyr//zu7r/9+jn/+inpf/26un/76Sj//LBwP/14+b/8Kem//LJx//85uf/9B0a//wDBf/woKD/8dfX////////////6ZmX//zx8f/////////////////0zcv/9MvJ////////////57e2//i4tv/5DAj/7jIx//729v/nq6f//v7+//Cyr//zu7r/9+fn/+enpf/ty8r/8iIi//BlZf/vvLz/9CMi/+93df/85uj/8x8c//UvMP/x0M7/9ubm///////++fn/6JOQ///////////////////////54uL/7q+w/////////////ff4/+Wipv/0T0//7TMy//719v/nq6b//v7+//Cyr//0vLv/+Ofl/+WLh//y1tX/7i8s//BWVv/vtbX/8xwa//KUkf/3xsT/8SAd//Snpf/ot7P///7+///////429r/8Lm2///////////////////////++/z/6puc//vv7/////////////LV1v/qmpn/5kI9//bBv//nmJL//v39//Cxrv/vmJX/9be3/+swLf/yfHz/9srN//XCw//14eH/9by8//Gsq//vLjL/9WZl/+eurv/67+7////////////wuLf/99fX////////////////////////////++fn/+N5c/////////////78/P/ovL3/8bO0/+0WFv/zKyr/8HN3//FPU//3DAz/+wcH//4EA//+BQT/7ico/++EhP/znp3/61RS//cNC//xQEH/7Li5//jp6f/////////////8/P/njYz///39/////////////////////////////////++urf/zwsH///7+//36+v/uzs//4a2q/+uZmP/yQUX/+QkI//0FA//9BAH//gIB//8DAf//AwH//gIC//0DBP/7BQb/+R8e//FrZv/ssrH/67m6///9/f///////fT0/+aKh//54N7////////////////////////////////////////7+//tpKP/+N7e/+egov/ciIf/2JmZ/+rDw//cmZn/9Z6d//BEQf/3Dgv//QUD//4EAv/+BAL/+gYE//kjIP/4dHP/866u/+q3tf/ot7f/5KKj//v19f/++/v/7qWn//XOzv/////////////////////////////////////////////////86+v/64mH/+y4uP/ZmJj/7M7Q//7+/f/04OH/1JCR/+i0tf/419j/97S1//agoP/1pKL/98bF//bU1f/mq63/7srJ//77+//8+Pj/5bGx/+aws//yvr7/8bK0///+/v//////////////////////////////////////////////////////++rq/+uUkv/jhIX/9Obn//nv8P/ntrf/5bKz//nt7f/x1Nb/89LS//POzv/yzM3/89TW//fj5P/67+//6rS0//rx8f//////9+Hi/+KOjv/wtrb//vn5//////////////////////////////////////////////////////////////////739//wr67/54qG//Xa2v/ptbf/3piX/+3Z2f/u0dL/+Ojo/+jFxv/oxcX/8dna/+nGx//tubj/5p6d//fk5f/419n/54eI//ng4P///v3/////////////////////////////////////////////////////////////////////////////////+eDf/+qRk//ytbb/6aan//LW1//rzMr/+/Pz//HZ2v/u1db/7tbW/+i8vf/33Nz/8Ly8/+yfnv/uo6X//fX1//////////////////////////////////////////////////////////////////////////////////////////////////76+v/53Nz/9MLB//Gxsv/unaD/7JWV/+6dnP/tmZj/7ZaX/++mqP/yu7z/9czM//zt7f//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////"),c=>c.charCodeAt(0));
+labDecorLogo.getContext("2d").putImageData(new ImageData(labDecorLogoData,33,35),0,0);
+let labDecorQuad=null,labDecorProgram=null;
+function decorCanvas(key,w,h,paint){
+  if(labDecorArt.has(key))return labDecorArt.get(key);
+  const c=document.createElement("canvas");c.width=w;c.height=h;const x=c.getContext("2d");
+  paint(x,w,h);labDecorArt.set(key,c);return c;
+}
+function decorText(ctx,s,x,y,size,color="#24364b",weight=600,align="center"){
+  ctx.font=weight+" "+size+"px 'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif";
+  ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";ctx.fillText(s,x,y);
+}
+function decorRect(ctx,x,y,w,h,color,stroke=null,lw=1){
+  ctx.fillStyle=color;ctx.fillRect(x,y,w,h);
+  if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.strokeRect(x+lw/2,y+lw/2,w-lw,h-lw);}
+}
+function rackInfoArt(){
+  return decorCanvas("rack-info",500,1600,(g,w,h)=>{
+    const blue="#174caa",white="#f8fafc",black="#202734";
+    decorRect(g,0,0,w,h,blue);decorRect(g,0,0,w,125,white);
+    g.fillStyle=blue;g.beginPath();g.moveTo(175,0);g.lineTo(w,0);g.lineTo(w,125);g.lineTo(112,125);g.closePath();g.fill();
+    if(labDecorLogo.width>0)g.drawImage(labDecorLogo,18,10,104,110);
+    else {g.fillStyle="#b4242d";g.beginPath();g.arc(67,61,48,0,Math.PI*2);g.fill();decorText(g,"福",67,61,63,"white",700);}
+    decorText(g,"102实验室",328,65,52,white,700);
+    decorRect(g,0,125,w,6,white);
+    const xl=23,xr=174,lw=125,rw=303,head=54,y0=148;
+    decorRect(g,xl,y0,lw,head,white);decorRect(g,xr,y0,rw,head,white);
+    decorText(g,"层数",xl+lw/2,y0+head/2,31,black,700);
+    decorText(g,"物料信息",xr+rw/2,y0+head/2,32,black,700);
+    const labels=["六","五","四","三","二","一"],gap=9,row=214;
+    for(let i=0;i<6;i++){
+      const y=y0+head+gap+i*(row+gap);
+      decorRect(g,xl,y,lw,row,white);decorRect(g,xr,y,rw,row,white);
+      for(const [j,q] of ["第",labels[i],"层"].entries())decorText(g,q,xl+lw/2,y+row/2+(j-1)*52,44,black,700);
+      // The half-round thumb cutouts are shown on the right edge of each blank information pocket.
+      g.fillStyle=blue;g.beginPath();g.arc(xr+rw,y+row/2,12,0,Math.PI*2);g.fill();
+    }
+    decorText(g,"志存高远 · 脚踏实地 · 挺膺担当",250,1572,24,white,600);
+    for(const x of [8,w-8])for(const y of [10,h-10]){
+      g.fillStyle="#212b35";g.beginPath();g.arc(x,y,4.1,0,Math.PI*2);g.fill();
+      g.strokeStyle="#c4c9cd";g.lineWidth=1.2;g.stroke();
+    }
+  });
+}
+function plaqueArt(i){
+  const labels=["党支部共联共建","山海师生科技协作站","山海硕博生创新空间"];
+  return decorCanvas("plaque-"+i,720,275,(g,w,h)=>{
+    const gold=g.createLinearGradient(0,0,w,h);gold.addColorStop(0,"#b28a3d");gold.addColorStop(.23,"#f3d384");gold.addColorStop(.55,"#d6af59");gold.addColorStop(1,"#efd08b");
+    g.fillStyle=gold;g.fillRect(0,0,w,h);
+    g.strokeStyle="#ffdc8a";g.lineWidth=5;g.strokeRect(6,6,w-12,h-12);
+    g.strokeStyle="#a68138";g.lineWidth=2;g.strokeRect(13,13,w-26,h-26);
+    // Generic institutional ornament; no award numbers, signatures or personal data.
+    g.strokeStyle="#9f5b36";g.lineWidth=2;g.beginPath();g.arc(w/2,61,27,0,Math.PI*2);g.stroke();
+    decorText(g,"展",w/2,62,30,"#a22f30",700);
+    decorText(g,labels[i],w/2,139,i===0?47:43,"#a32b25",700);
+    decorText(g,"102实验室 · 团队建设",w/2,203,23,"#654f35",500);
+    g.strokeStyle="#9a7939";g.beginPath();g.moveTo(155,231);g.lineTo(w-155,231);g.stroke();
+  });
+}
+function certificateArt(i){
+  return decorCanvas("certificate-"+i,260,350,(g,w,h)=>{
+    const blue=i===8;
+    decorRect(g,0,0,w,h,blue?"#e9f5ff":"#f7f1dd");
+    decorRect(g,8,8,w-16,h-16,blue?"#dceaf6":"#fdf9ed",blue?"#526b9f":"#ac9155",3);
+    g.strokeStyle=blue?"#bccbdc":"#ccb98a";g.lineWidth=1;g.strokeRect(17,17,w-34,h-34);
+    for(const x of [25,235])for(const y of [24,326]){g.strokeStyle=blue?"#6c86a6":"#bc9651";g.beginPath();g.arc(x,y,9,0,Math.PI*2);g.stroke();}
+    if(blue){decorRect(g,31,34,198,280,"#3b75b5");decorText(g,"荣誉展示",130,115,35,"white",600);decorText(g,"证书示意",130,200,26,"#dfecff",500);}
+    else{
+      decorText(g,"荣誉证书",130,83,34,"#a84236",700);
+      decorText(g,"CERTIFICATE",130,118,15,"#8d7855",600);
+      for(let k=0;k<5;k++)decorRect(g,44,157+k*18,172-(k%2)*32,3,"#c4bba7");
+      g.strokeStyle="#b65344";g.lineWidth=2;g.beginPath();g.arc(194,281,20,0,Math.PI*2);g.stroke();decorText(g,"示意",194,281,12,"#b65344",600);
+    }
+  });
+}
+function teamThumb(g,x,y,w,h,i){
+  const palettes=[["#36506b","#a65036","#d0b0a2"],["#99b6c7","#2f6d8a","#e6d2b2"],["#b5b4a4","#34556b","#c05a47"],["#7e9ab0","#2e465c","#d8b58c"]];
+  const p=palettes[i%4];
+  decorRect(g,x,y,w,h,p[0]);decorRect(g,x+3,y+3,w-6,h*.37,p[1]);
+  // Abstract silhouettes/bench shapes: intentionally not real team member photos.
+  decorRect(g,x+3,y+h*.69,w-6,h*.27,p[2]);
+  if(i%3!==2){for(let k=0;k<7;k++){
+    const px=x+w*(.12+k*.126),py=y+h*(.51+.05*(k%2));
+    g.fillStyle=["#e6c4a2","#d3ac92","#f3d9c2"][k%3];g.beginPath();g.arc(px,py,h*.068,0,Math.PI*2);g.fill();
+    decorRect(g,px-w*.037,py+h*.075,w*.074,h*.21,["#263d50","#526c7b","#e7e6de","#9c5143"][k%4]);
+  }}else{
+    decorRect(g,x+w*.14,y+h*.38,w*.72,h*.09,"#cfdae0");
+    decorRect(g,x+w*.19,y+h*.46,w*.06,h*.34,"#a7c3cf");decorRect(g,x+w*.76,y+h*.46,w*.06,h*.34,"#a7c3cf");
+    decorRect(g,x+w*.35,y+h*.54,w*.30,h*.13,"#445c71");
+  }
+  g.strokeStyle="#e9f3fc";g.lineWidth=3;g.strokeRect(x,y,w,h);
+}
+function teamWallArt(){
+  return decorCanvas("team-wall",1080,520,(g,w,h)=>{
+    const bg=g.createLinearGradient(0,0,w,h);bg.addColorStop(0,"#f6faff");bg.addColorStop(.52,"#dfeef9");bg.addColorStop(1,"#bcd9ef");g.fillStyle=bg;g.fillRect(0,0,w,h);
+    g.strokeStyle="#b2cfe3";g.lineWidth=1;
+    for(let x=0;x<w;x+=40){g.beginPath();g.moveTo(x,0);g.lineTo(x,102);g.stroke();}
+    for(let y=20;y<105;y+=20){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();}
+    decorText(g,"团队风采",w/2,46,42,"#185b8b",700);
+    for(let i=0;i<4;i++){
+      const x=53+i*248;teamThumb(g,x,86,222,120,i);
+      g.fillStyle="#3379b0";g.beginPath();g.moveTo(x+21,211);g.lineTo(x+201,211);g.lineTo(x+111,237);g.closePath();g.fill();
+      decorText(g,String(2023+i),x+111,264,29,"#a96a25",700);
+    }
+    decorRect(g,55,239,977,4,"#3578ac");
+    for(let r=0;r<2;r++)for(let i=0;i<6;i++)teamThumb(g,57+i*161,297+r*85,151,77,4+r*6+i);
+    g.strokeStyle="#5797c4";g.lineWidth=3;g.beginPath();
+    g.moveTo(45,487);g.lineTo(1035,487);g.stroke();
+    for(const cx of [100,980]){g.beginPath();g.arc(cx,486,22,0,Math.PI*2);g.stroke();}
+    decorText(g,"展陈示意",w-81,506,15,"#476d90",500);
+  });
+}
+function honourTitleArt(){
+  return decorCanvas("honour-title",780,180,(g,w,h)=>{
+    g.shadowColor="rgba(15,28,47,.38)";g.shadowBlur=10;g.shadowOffsetX=4;g.shadowOffsetY=7;
+    decorText(g,"荣誉展示",w/2,86,110,"#132d53",700);
+  });
+}
+function warmLightArt(){
+  return decorCanvas("warm-light",256,128,(g,w,h)=>{
+    const grad=g.createLinearGradient(0,0,0,h);grad.addColorStop(0,"rgba(255,209,124,0.56)");grad.addColorStop(.35,"rgba(255,199,104,0.23)");grad.addColorStop(1,"rgba(255,198,110,0)");
+    g.fillStyle=grad;g.fillRect(0,0,w,h);
+  });
+}
+function drawDecorSurface(art,x,y,z,w,h,yaw=0,alpha=false){
+  const mat=modelMatrix(x,y,z,w,h,1,yaw);
+  if(realisticRendering&&window.__LABSPACE_THREE_BRIDGE__?.addSurface){
+    window.__LABSPACE_THREE_BRIDGE__.addSurface(art,mat,alpha);return;
+  }
+  if(!labDecorProgram){
+    labDecorProgram=program(
+      "attribute vec3 aPosition; attribute vec2 aUV; uniform mat4 uMVP; varying vec2 vUV; void main(){gl_Position=uMVP*vec4(aPosition,1.);vUV=aUV;}",
+      "precision mediump float; uniform sampler2D uMap; varying vec2 vUV; void main(){vec4 c=texture2D(uMap,vUV);if(c.a<.012)discard;gl_FragColor=c;}"
+    );
+    labDecorQuad=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,labDecorQuad);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-.5,-.5,0,0,0,.5,-.5,0,1,0,.5,.5,0,1,1,-.5,-.5,0,0,0,.5,.5,0,1,1,-.5,.5,0,0,1]),gl.STATIC_DRAW);
+  }
+  let tex=labDecorGLTextures.get(art);
+  if(!tex){
+    tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,art);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    labDecorGLTextures.set(art,tex);
+  }
+  gl.useProgram(labDecorProgram);gl.bindBuffer(gl.ARRAY_BUFFER,labDecorQuad);
+  const p=gl.getAttribLocation(labDecorProgram,"aPosition"),u=gl.getAttribLocation(labDecorProgram,"aUV");
+  gl.enableVertexAttribArray(p);gl.vertexAttribPointer(p,3,gl.FLOAT,false,20,0);
+  gl.enableVertexAttribArray(u);gl.vertexAttribPointer(u,2,gl.FLOAT,false,20,12);
+  gl.uniformMatrix4fv(gl.getUniformLocation(labDecorProgram,"uMVP"),false,mul(vp,mat));
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,tex);gl.uniform1i(gl.getUniformLocation(labDecorProgram,"uMap"),0);
+  gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
+  if(alpha){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);}
+  gl.drawArrays(gl.TRIANGLES,0,6);
+  if(alpha){gl.depthMask(true);gl.disable(gl.BLEND);}gl.disable(gl.CULL_FACE);
+}
+function drawRackInfoFixture(o){
+  // Local -X is the outer end toward the door/corner (positive plan Z for the original R02).
+  const midY=Math.max(.815,o.h-.035-.8),end=-o.w/2-.007;
+  part(o,end,midY,0,.008,1.6,.5,"#174caa");
+  const point=localPos(o,end-.0048,midY,0);
+  drawDecorSurface(rackInfoArt(),...point,.5,1.6,(o.yaw||0)-Math.PI/2);
+  for(const y of [midY-.785,midY+.785])for(const dz of [-.238,.238]){
+    part(o,end+.003,y,dz,.016,.012,.019,"#263139");
+  }
+}
+function drawHonourCorner(){
+  if(activeZoneFocus&&activeZoneFocus!=="test")return;
+  // The user-marked corner is the doorway wall (-X) meeting the far wall (-Z).
+  // Flush wall fixtures occupy no floor area and do not change collision, shelf or equipment IDs.
+  const X=-room.w/2+.070,Z=-room.d/2+.070,mx=X+.855,W=1.56;
+  for(const sy of [.65,1.91]){
+    drawRoomBox(mx,sy,Z+.095,W,.043,.18,"#765238");
+    drawRoomBox(mx,sy+.023,Z+.095,W,.008,.18,"#9c7954");
+    drawRoomBox(mx,sy-.026,Z+.143,W-.10,.011,.018,"#ffe1a5");
+    drawDecorSurface(warmLightArt(),mx,sy-.16,Z+.004,W-.08,.26,0,true);
+    for(let i=0;i<5;i++){
+      const px=mx+(i-2)*.291,cy=sy+.026+.178;
+      drawRoomBox(px,cy,Z+.073,.242,.356,.032,"#25282b");
+      drawRoomBox(px,cy,Z+.091,.215,.329,.008,"#c9bda3");
+      drawDecorSurface(certificateArt(i+(sy>1?5:0)),px,cy,Z+.096,.210,.324);
+    }
+  }
+  drawRoomBox(mx,1.465,Z+.023,W-.045,.740,.026,"#c6ddeb");
+  drawDecorSurface(teamWallArt(),mx,1.465,Z+.037,W-.065,.727);
+  drawDecorSurface(honourTitleArt(),mx,2.54,Z+.033,1.30,.302,0,true);
+  // Match the original cutaway: plaques disappear only when their hosting doorway wall is hidden.
+  if(walkMode||Math.sin(camera.yaw)>=-.20){
+    const pz=Z+.72;
+    for(let i=0;i<3;i++){
+      const py=2.12-i*.60;
+      drawRoomBox(X+.016,py,pz,.028,.407,1.17,"#c6a45b");
+      drawDecorSurface(plaqueArt(i),X+.031,py,pz,1.151,.391,Math.PI/2);
+    }
+  }
+}
+
+/* LABSPACE_DECOR_END */
 // Illustrative openings follow the current public room dimensions.
 function originalLeftDoors(){return [{c:-2.55,w:1.40},{c:3.58,w:1.40}];}
 
@@ -3689,10 +3896,10 @@ function drawSceneFrame(){
   try{
     resize();updateCamera();
     gl.clearColor(.91,.935,.955,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);
-    drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();
+    drawRoom();if(!walkMode)drawGrid();drawStorageWallFixtures();drawHonourCorner();
     objects.forEach(o=>{
       if(!isObjectEffectivelyVisible(o))return;
-      try{renderObject(o)}catch(e){
+      try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){
         console.error("Object render failed:",o.id,e);
         if(o.type==="rig")drawSteeringRigFallback(o);
       }

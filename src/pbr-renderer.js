@@ -47,6 +47,7 @@ try {
   camera.up.set(0, 1, 0);
   const materialCache = new Map(), geometryCache = new WeakMap();
   const meshPool = [], linePool = [], frameMeshes = [], frameLines = [];
+  const surfacePool=[],frameSurfaces=[],surfaceMaterials=new WeakMap(),surfaceGeometry=new THREE.PlaneGeometry(1,1);
 
   function materialFor(hex) {
     const key = String(hex || "#aeb8bd").toLowerCase();
@@ -84,6 +85,7 @@ try {
       : new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:envIntensity,side:THREE.DoubleSide});
     // The pale translucent parts box is the only newly transparent material.
     if(key==="#a6bec2"){material.transparent=true;material.opacity=.42;material.depthWrite=false;}
+    if(key==="#ffe1a5"){material.emissive.set("#ffc284");material.emissiveIntensity=.65;}
     materialCache.set(key,material); return material;
   }
   function geometryFor(source) {
@@ -95,8 +97,15 @@ try {
     geometry.setIndex(new THREE.BufferAttribute(source.indices,1));
     geometry.computeBoundingSphere(); geometryCache.set(source,geometry); return geometry;
   }
-  function beginFrame(){frameMeshes.length=0;frameLines.length=0;}
+  function beginFrame(){frameMeshes.length=0;frameLines.length=0;frameSurfaces.length=0;}
   function addMesh(source,matrix,color){if(source&&matrix)frameMeshes.push({source,matrix,color});}
+  function addSurface(art,matrix,alpha=false){if(art&&matrix)frameSurfaces.push({art,matrix,alpha});}
+  function surfaceMaterial(art,alpha){
+    if(surfaceMaterials.has(art))return surfaceMaterials.get(art);
+    const tex=new THREE.CanvasTexture(art);tex.colorSpace=THREE.SRGBColorSpace;tex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+    const m=alpha?new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,side:THREE.FrontSide,toneMapped:false}):new THREE.MeshStandardMaterial({map:tex,roughness:.87,metalness:0,envMapIntensity:.10,emissive:"#ffffff",emissiveMap:tex,emissiveIntensity:.16,side:THREE.FrontSide});
+    surfaceMaterials.set(art,m);return m;
+  }
   function addLines(points,color,width){if(points&&points.length>=6)frameLines.push({points,color,width});}
   function renderFrame(state) {
     const rect=canvas.getBoundingClientRect(),width=Math.max(1,Math.floor(rect.width)),height=Math.max(1,Math.floor(rect.height));
@@ -110,6 +119,12 @@ try {
       if(!mesh){mesh=new THREE.Mesh();mesh.matrixAutoUpdate=false;mesh.castShadow=true;mesh.receiveShadow=true;meshPool.push(mesh);scene.add(mesh);}
       mesh.geometry=geometryFor(call.source);mesh.material=materialFor(call.color);mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
     }
+    for(const surface of surfacePool)surface.visible=false;
+    for(let i=0;i<frameSurfaces.length;i++){
+      const call=frameSurfaces[i];let mesh=surfacePool[i];
+      if(!mesh){mesh=new THREE.Mesh(surfaceGeometry);mesh.matrixAutoUpdate=false;mesh.castShadow=false;mesh.receiveShadow=true;surfacePool.push(mesh);scene.add(mesh);}
+      mesh.material=surfaceMaterial(call.art,call.alpha);mesh.matrix.fromArray(call.matrix);mesh.matrixWorldNeedsUpdate=true;mesh.visible=true;
+    }
     for(const line of linePool)line.visible=false;
     for(let i=0;i<frameLines.length;i++){
       const call=frameLines[i];let line=linePool[i];
@@ -119,7 +134,7 @@ try {
     }
     renderer.render(scene,camera);
   }
-  window.__LABSPACE_THREE_BRIDGE__={beginFrame,addMesh,addLines,renderFrame,renderer,scene};
+  window.__LABSPACE_THREE_BRIDGE__={beginFrame,addMesh,addSurface,addLines,renderFrame,renderer,scene};
   const toggle=document.getElementById("realisticToggle");
   if(toggle){
     toggle.disabled=false;

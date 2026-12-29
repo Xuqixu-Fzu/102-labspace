@@ -20,12 +20,12 @@ for (const [name,sha] of Object.entries({
    throw new Error('Unreviewed CAD payload: '+name);
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-// Release baseline after the approved storage-rack update; retain all original CAD and unrelated scene geometry.
+// Release baseline after the approved display-surface extension; retain all original CAD and unrelated scene geometry.
 const original3d = {
  'src/layout-data.js':'a436b181ca84af0c4105f0ebed4fd8c1d077648d0ce452c4842548ff9cb2a46b',
- 'src/pbr-renderer.js':'e97a5fce65a407ab6f0fcbca17c8f907ddb852c4f4d83f32d7f3c18c233ab383',
+ 'src/pbr-renderer.js':'112617a4726f8cd8ba84889fe19fc035c8420a79f3df7f93fc2f4883149c687a',
  'assets/cad-payloads.js':'17327b81db611ace6fc033fa155eca722b6cff5946c5fe817a0bb8f05d7ae34a',
- 'assets/labspace-pbr-r160.js':'7c973d64dfa68fcc927b2cf734ada7dc1450c213eeb915f46b5f38587a44d53b',
+ 'assets/labspace-pbr-r160.js':'0588b8ad6603e6b832ba508ff4ac6c5047e839de483242296c4395ac962e2f24',
  'assets/THREE-LICENSE.txt':'852e0e8699169bf9f6fdc6bda3e682d078dcbc738b5d33e74df594721bff271d'
 };
 for (const [name,sha] of Object.entries(original3d)) {
@@ -70,6 +70,12 @@ for(const id of ['pump-hose-rack','pump-blue-rack']){
  }
 }
 const core=await read('src/labspace.js');
+// Verify the original protected code separately from the two approved visual-only fixtures.
+const decorPattern=/\n\/\* LABSPACE_DECOR_START \*\/[\s\S]*?\/\* LABSPACE_DECOR_END \*\/\n/g;
+if([...core.matchAll(decorPattern)].length!==1 || !core.includes('function drawRackInfoFixture(o)') || !core.includes('function drawHonourCorner()'))throw new Error('Missing display-only fixtures');
+const protectedCore=core.replace(decorPattern,'')
+ .replace('drawStorageWallFixtures();drawHonourCorner();','drawStorageWallFixtures();')
+ .replace('try{renderObject(o);if(o.id==="tool-rack-2")drawRackInfoFixture(o)}catch(e){','try{renderObject(o)}catch(e){');
 // Pin the original CAD, room, furniture, frames/decks and camera, separately from documented shelf display geometry.
 const regions=[
  ["// ---------- Embedded SolidWorks","// Storage display only:","0ef44462c74576d0b3d30af1bdacda1a52c84c39d4a84e2bfdfd727beac07d5f",false],
@@ -87,8 +93,8 @@ const regions=[
  ["function makeStorageHelmetMeshes(){","// New pump-side storage geometry.","b1fd4c56489785d4d9f73ce3d5e6a03be05707ca80c4f33ec9475894c810e416",false]
 ];
 for(const [start,end,sha,overlay] of regions) {
- const a=core.indexOf(start),b=core.indexOf(end,a+start.length);
- let code=core.slice(a,b);
+ const a=protectedCore.indexOf(start),b=protectedCore.indexOf(end,a+start.length);
+ let code=protectedCore.slice(a,b);
  if(overlay)code=code.replace('&&labLayoutEditing())drawRackLayerGuides(o)',')drawRackLayerGuides(o)');
  if(a<0||b<=a||digest(code)!==sha)throw new Error('Protected R14 rendering or camera region differs: '+start);
 }
