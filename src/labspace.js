@@ -95,17 +95,21 @@ const WALK_EYE_HEIGHT=1.56;
 const WALK_CROUCH_HEIGHT=1.20;
 const WALK_CROUCH_SPEED=.60;
 const WALK_POSTURE_RATE=2.5;
-const WALK_JUMP_SPEED=2.4;
+const WALK_JUMP_SPEED=4.5; // Virtual movement: 1.03 m ideal apex, sufficient for the 0.80 m table.
+const WALK_MAX_STAND_TOP=1.10;
+const WALK_THIRD_DISTANCE=2.65;
 const WALK_GRAVITY=9.81;
 const WALK_LOOK_SENSITIVITY=.0022;
 const WALK_COLLISION_RADIUS=.21;
 const WALK_MOVE_SPEED=2.25;
 let walkMode=false;
-let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT};
+let walkCamera={x:0,z:0,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT,grounded:true,view:"first"};
 let walkVerticalSpeed=0;
 let walkJumpHeld=false;
 const walkCrouchKeys=new Set();
 let walkCrouchBlocked=false;
+let walkThirdPose=null,walkFollowDistance=WALK_THIRD_DISTANCE,walkFollowTime=0,walkFollowDirection=null;
+let walkStride=0,walkMoving=false;
 // Only a confirmed native lock (or explicit drag mode) may control a walkthrough.
 let walkInputMode="paused",walkLockReason="",walkLockRequest=0,walkLockTimer=0;
 let walkLockGuardUntil=0,walkDiscardFirst=false,walkLookX=0,walkLookY=0;
@@ -485,6 +489,7 @@ window.__LABSPACE_USE_ENGINEERING__=reason=>{
   }
 };
 function walkCameraPose(){
+  if(walkCamera.view==="third"&&walkThirdPose)return walkThirdPose;
   const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch);
   const direction=[Math.cos(walkCamera.yaw)*cp,sp,Math.sin(walkCamera.yaw)*cp];
   const position=[walkCamera.x,walkEyeHeight()+(walkCamera.footY||0),walkCamera.z];
@@ -503,7 +508,7 @@ function updateCamera(){
     const toNew=p=>{const q=transform4(basis,[p[0],p[1],p[2],1]);return [q[0],q[1],q[2]];};
     const eye=toNew(eyeOld),target=toNew(targetOld);
     const view=lookAt(eye,target,[0,0,1]);
-    const proj=perspective(75*Math.PI/180,aspect,.045,120);
+    const proj=perspective(pose.fov*Math.PI/180,aspect,pose.near,pose.far);
     vp=mul(proj,mul(view,basis));invVP=invert(vp);
     return;
   }
@@ -776,6 +781,7 @@ function buildPumpCollisionParts(o){
   const result=[];
   for(const p of model.parts){
     const g=groupMap.get(p.groupId);if(!g)continue;
+    if(p.groupId==="platform"&&p.id.startsWith("pump-platform-grid-"))continue; // Decorative tread lines, not separate obstacles.
     const groupParts=model.parts.filter(x=>x.groupId===g.id);
     const b=g.geometryBaseBounds||g.bounds||pumpGroupBounds(groupParts);
     const cx=(b.minX+b.maxX)/2,cy=(b.minY+b.maxY)/2,cz=(b.minZ+b.maxZ)/2;
@@ -805,7 +811,17 @@ function buildPumpCollisionParts(o){
       mul(rotY(Number(p.yaw)||0),mul(rotZ(p.rz||0),mul(rotX(p.rx||0),scale(p.w,p.h,p.d))))
     );
     const box=transformedBoxBounds(mul(groupMatrix,partMatrix),[-.5,-.5,-.5],[.5,.5,.5]);
-    if(walkColliderIsUseful(box,p.name||""))result.push(box);
+    if(walkColliderIsUseful(box,p.name||"")){
+      if(p.groupId==="platform"){
+        box.walkAbove=box.maxY<=WALK_MAX_STAND_TOP;
+        if(p.shape==="box"&&Math.abs(p.rx||0)<1e-8&&Math.abs(p.rz||0)<1e-8&&
+           /^(pump-platform-(blue-base|brown-spacer|black-deck)|pump-detail-11[1-4])$/.test(p.id)){
+          const m=mul(groupMatrix,partMatrix);
+          box.walkSurface={x:m[12],z:m[14],ux:m[0],uz:m[2],vx:m[8],vz:m[10],id:p.id};
+        }
+      }
+      result.push(box);
+    }
   }
   return result;
 }
@@ -818,6 +834,8 @@ function getWalkObjectCollision(o){
     result={boxes:suspensionCadModel.collisionParts,normalized:true};
   }else if(o.type==="pump"){
     result={boxes:buildPumpCollisionParts(o),normalized:false};
+  }else if((o.type==="computerDesk"||o.type==="table"||o.id==="right-lower-box")&&o.h<=WALK_MAX_STAND_TOP){
+    result=buildWalkTableCollision(o);
   }else{
     result={boxes:[{minX:-o.w/2,maxX:o.w/2,minY:0,maxY:o.h,minZ:-o.d/2,maxZ:o.d/2}],normalized:false};
   }
@@ -826,34 +844,78 @@ function getWalkObjectCollision(o){
     walkCollisionCache.set(o,result);
   return result;
 }
-function walkPointBlocked(x,z,bodyTop=walkBodyHeight()+(walkCamera.footY||0)){
+function walkPointBlocked(x,z,bodyTop=walkBodyHeight()+(walkCamera.footY||0),feet=walkCamera.footY||0){
   const radius=WALK_COLLISION_RADIUS;
-  // Feet remain on the ground collision floor even when jumping. Crouching only reduces the head height.
-  if(bodyTop>room.h-.015)return true;
+  if(bodyTop>room.h-.015||feet<-.001)return true;
   const wallInset=.07+radius;
   if(x<-room.w/2+wallInset||x>room.w/2-wallInset||
      z<-room.d/2+wallInset||z>room.d/2-wallInset)return true;
-
   for(const o of objects){
     if(!isObjectEffectivelyVisible(o))continue;
     const collision=getWalkObjectCollision(o);
     if(!collision||!collision.boxes.length)continue;
     const [cx,cz]=roomToWorld(o.x,o.z);
     const dx=x-cx,dz=z-cz,c=Math.cos(o.yaw||0),s=Math.sin(o.yaw||0);
-    // Inverse of localPos() rotation: transform the player into the model's local X/Z plane.
     const lx=dx*c-dz*s,lz=dx*s+dz*c;
     const sx=collision.normalized?o.w:1,sz=collision.normalized?o.d:1,sy=collision.normalized?o.h:1;
-    for(const b of collision.boxes){
-      const yMin=b.minY*sy,yMax=b.maxY*sy;
-      if(yMax<.10||yMin>bodyTop)continue;
-      const minX=b.minX*sx,maxX=b.maxX*sx,minZ=b.minZ*sz,maxZ=b.maxZ*sz;
-      const nearestX=Math.max(minX,Math.min(maxX,lx));
-      const nearestZ=Math.max(minZ,Math.min(maxZ,lz));
-      const qx=lx-nearestX,qz=lz-nearestZ;
-      if(qx*qx+qz*qz<radius*radius)return true;
+    for(const box of collision.boxes){
+      const yMin=box.minY*sy,yMax=box.maxY*sy;
+      // Only explicit low walkable construction may be crossed above its actual top.
+      // Other equipment retains the existing conservative ground-to-head blocking.
+      if((box.walkAbove?yMax<=feet+.001:yMax<.10)||yMin>bodyTop)continue;
+      if(walkBoxOverlap(box,lx,lz,sx,sz,radius))return true;
     }
   }
   return false;
+}
+function walkBoxOverlap(box,x,z,sx,sz,radius=WALK_COLLISION_RADIUS){
+  const surf=box.walkSurface;
+  if(surf&&surf.ux!==undefined){
+    const u=Math.hypot(surf.ux,surf.uz),v=Math.hypot(surf.vx,surf.vz);
+    if(u>1e-6&&v>1e-6){
+      const dx=x-surf.x,dz=z-surf.z;
+      const a=(dx*surf.ux+dz*surf.uz)/u,b=(dx*surf.vx+dz*surf.vz)/v;
+      return Math.hypot(Math.max(0,Math.abs(a)-u/2),Math.max(0,Math.abs(b)-v/2))<radius;
+    }
+  }
+  const qx=x-Math.max(box.minX*sx,Math.min(box.maxX*sx,x));
+  const qz=z-Math.max(box.minZ*sz,Math.min(box.maxZ*sz,z));
+  return qx*qx+qz*qz<radius*radius;
+}
+function walkSupportAt(x,z,high,low=0){
+  let best=low<=.001&&high>=-.001&&!walkPointBlocked(x,z,walkBodyHeight(),0)?{height:0,id:"floor"}:null;
+  for(const o of objects){
+    if(!isObjectEffectivelyVisible(o))continue;
+    const col=getWalkObjectCollision(o);if(!col)continue;
+    const [cx,cz]=roomToWorld(o.x,o.z),c=Math.cos(o.yaw||0),s=Math.sin(o.yaw||0);
+    const dx=x-cx,dz=z-cz,lx=dx*c-dz*s,lz=dx*s+dz*c;
+    const sx=col.normalized?o.w:1,sz=col.normalized?o.d:1,sy=col.normalized?o.h:1;
+    for(const b of col.boxes){
+      const y=b.maxY*sy;
+      if(!b.walkSurface||y<low-.001||y>high+.001||y>WALK_MAX_STAND_TOP||y<=.001||y<=(best?.height??-1))continue;
+      if(!walkBoxOverlap(b,lx,lz,sx,sz,WALK_COLLISION_RADIUS))continue;
+      if(!walkPointBlocked(x,z,y+walkBodyHeight(),y))best={height:y,id:b.walkSurface.id};
+    }
+  }
+  return best;
+}
+function walkIsGrounded(){return walkCamera.grounded!==false&&walkVerticalSpeed===0;}
+function setWalkGround(support){
+  walkCamera.footY=support.height;walkCamera.support=support.id;walkCamera.grounded=true;walkVerticalSpeed=0;
+}
+function leaveWalkGround(){walkCamera.grounded=false;walkCamera.support=null;}
+function buildWalkTableCollision(o){
+  const box=(x,y,z,w,h,d)=>({minX:x-w/2,maxX:x+w/2,minY:y-h/2,maxY:y+h/2,minZ:z-d/2,maxZ:z+d/2});
+  const base=box(0,o.h/2,0,o.w,o.h,o.d);
+  base.walkAbove=true;base.walkSurface={id:o.id};
+  const boxes=[base];
+  if(o.type==="computerDesk"){
+    // The visible monitor, support, keyboard and mouse are independent solid obstacles on the worktop.
+    boxes.push(box(-.05,o.h+.25,-o.d*.20,.62,.40,.055),box(-.05,o.h+.055,-o.d*.18,.065,.30,.065),
+      box(-.05,o.h+.025,-o.d*.18,.29,.035,.18),box(-.02,o.h+.022,o.d*.20,.46,.045,.16),
+      box(.34,o.h+.025,o.d*.20,.072,.038,.105));
+  }else if(o.type==="table"&&o.name.includes("操作"))boxes.push(box(0,o.h+.035,0,o.w*.55,.035,o.d*.65));
+  return {boxes,normalized:false};
 }
 function walkBodyHeight(){
   return Math.max(WALK_CROUCH_HEIGHT,Math.min(WALK_BODY_HEIGHT,walkCamera.bodyHeight??WALK_BODY_HEIGHT));
@@ -862,9 +924,9 @@ function walkEyeHeight(){return WALK_EYE_HEIGHT-(WALK_BODY_HEIGHT-walkBodyHeight
 function walkIsCrouching(){return walkBodyHeight()<WALK_BODY_HEIGHT-.0001;}
 function updateWalkCrouch(dt){
   // Keep a single physical posture throughout the jump, including its landing.
-  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0)return;
+  if(!walkIsGrounded())return;
   const height=walkBodyHeight(),held=walkCrouchKeys.size>0;
-  walkCrouchBlocked=!held&&height<WALK_BODY_HEIGHT-.0001&&walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT);
+  walkCrouchBlocked=!held&&height<WALK_BODY_HEIGHT-.0001&&walkPointBlocked(walkCamera.x,walkCamera.z,(walkCamera.footY||0)+WALK_BODY_HEIGHT);
   const target=held||walkCrouchBlocked?WALK_CROUCH_HEIGHT:WALK_BODY_HEIGHT;
   const step=Math.min(Math.abs(target-height),WALK_POSTURE_RATE*dt);
   walkCamera.bodyHeight=Math.abs(target-height)<=step+1e-8?target:height+Math.sign(target-height)*step;
@@ -873,46 +935,77 @@ function updateWalkPostureUI(){
   if(!walkMode)return;
   const label=$("#walkEyeState"),height=walkEyeHeight().toFixed(2);
   const posture=walkIsCrouching()?"下蹲":"站立";
-  const text="人体高度 1.70 m · "+posture+"视点 "+height+" m"+(walkCrouchBlocked?" · 上方空间不足":"");
+  const elevation=walkCamera.footY||0;
+  const text="人体高度 1.70 m · "+posture+"视点 "+height+" m"+(elevation>.02?" · 脚底 +"+elevation.toFixed(2)+" m":"")+(walkCrouchBlocked?" · 上方空间不足":"");
   if(label.textContent!==text)label.textContent=text;
+  const name=$("#walkPerspectiveName"),title=walkCamera.view==="third"?"第三人称漫游":"第一人称漫游";
+  if(name.textContent!==title)name.textContent=title;
+}
+function walkTryMove(nx,nz){
+  const feet=walkCamera.footY||0;
+  if(!walkPointBlocked(nx,nz)){
+    // Do not drift above an unlandable solid even in midair. Every new airborne
+    // horizontal position must have a collision-free floor or a legal top below the feet.
+    if(!walkIsGrounded()&&feet>.001&&walkPointBlocked(nx,nz,walkBodyHeight(),0)&&!walkSupportAt(nx,nz,feet+.001,0))return false;
+    walkCamera.x=nx;walkCamera.z=nz;
+    if(walkIsGrounded()&&feet>.001&&!walkSupportAt(nx,nz,feet+.001,feet-.002))leaveWalkGround();
+    return true;
+  }
+  // On an elevated surface only, step across its small real rim (e.g. 9.25 cm
+  // platform edge), never auto-climb a table or equipment from the floor.
+  if(walkIsGrounded()&&feet>.10){
+    const step=walkSupportAt(nx,nz,feet+.12,feet+.003);
+    if(step){walkCamera.x=nx;walkCamera.z=nz;setWalkGround(step);return true;}
+  }
+  return false;
 }
 function moveWalkCamera(dx,dz){
-  const distance=Math.hypot(dx,dz);
-  const steps=Math.max(1,Math.ceil(distance/.075));
-  const sx=dx/steps,sz=dz/steps;
+  const distance=Math.hypot(dx,dz),oldX=walkCamera.x,oldZ=walkCamera.z;
+  const steps=Math.max(1,Math.ceil(distance/.06)),sx=dx/steps,sz=dz/steps;
   for(let i=0;i<steps;i++){
-    const nx=walkCamera.x+sx,nz=walkCamera.z+sz;
-    if(!walkPointBlocked(nx,nz)){
-      walkCamera.x=nx;walkCamera.z=nz;
-      continue;
-    }
-    // Axis-separated fallback lets the player slide along walls and equipment.
-    if(!walkPointBlocked(walkCamera.x+sx,walkCamera.z))walkCamera.x+=sx;
-    if(!walkPointBlocked(walkCamera.x,walkCamera.z+sz))walkCamera.z+=sz;
+    if(walkTryMove(walkCamera.x+sx,walkCamera.z+sz))continue;
+    if(sx)walkTryMove(walkCamera.x+sx,walkCamera.z);
+    if(sz)walkTryMove(walkCamera.x,walkCamera.z+sz);
   }
+  const moved=Math.hypot(walkCamera.x-oldX,walkCamera.z-oldZ);
+  walkMoving=moved>1e-5;walkStride=(walkStride+moved*8)%(Math.PI*2);
 }
-function resetWalkJump(){walkCamera.footY=0;walkVerticalSpeed=0;}
+function resetWalkJump(){setWalkGround({height:0,id:"floor"});}
 function requestWalkJump(){
   if(walkJumpHeld)return;
   walkJumpHeld=true;
-  if((walkCamera.footY||0)>.0001||walkVerticalSpeed!==0||walkCrouchKeys.size||walkIsCrouching())return;
-  if(walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+.02))return;
-  walkVerticalSpeed=WALK_JUMP_SPEED;
+  if(!walkIsGrounded()||walkCrouchKeys.size||walkIsCrouching())return;
+  const feet=walkCamera.footY||0;
+  if(walkPointBlocked(walkCamera.x,walkCamera.z,feet+WALK_BODY_HEIGHT+.02,feet+.02))return;
+  leaveWalkGround();walkVerticalSpeed=WALK_JUMP_SPEED;
 }
 function updateWalkJump(dt){
-  if(!walkCamera.footY&&walkVerticalSpeed===0)return;
-  // Integrate separately from movement keys, so an in-place jump or a released key always lands.
+  if(walkIsGrounded()){
+    const feet=walkCamera.footY||0;
+    if(feet<=.001||walkSupportAt(walkCamera.x,walkCamera.z,feet+.001,feet-.002))return;
+    leaveWalkGround();
+  }
+  // Integrate independently of horizontal input and resolve a swept descent against true surface tops.
   for(let remaining=dt;remaining>1e-6;){
     const step=Math.min(remaining,.0125);remaining-=step;
-    const feet=walkCamera.footY||0;
+    const feet=walkCamera.footY||0,height=walkBodyHeight();
     let next=feet+walkVerticalSpeed*step-.5*WALK_GRAVITY*step*step;
     walkVerticalSpeed-=WALK_GRAVITY*step;
-    if(next<=0){resetWalkJump();return;}
-    if(next>feet&&walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+next)){
+    if(next<=feet){
+      const surface=walkSupportAt(walkCamera.x,walkCamera.z,feet,Math.max(0,next));
+      if(surface&&surface.height>=next-.001){setWalkGround(surface);return;}
+      if(next<=0&&!walkPointBlocked(walkCamera.x,walkCamera.z,height,0)){resetWalkJump();return;}
+      // Conservative guard for a changed/occluded support: never penetrate a solid
+      // on descent, even when there is no authorized standing surface at this point.
+      if(walkPointBlocked(walkCamera.x,walkCamera.z,height+Math.max(0,next),Math.max(0,next))){
+        walkVerticalSpeed=0;return;
+      }
+    }
+    if(next>feet&&walkPointBlocked(walkCamera.x,walkCamera.z,height+next,next)){
       let lo=feet,hi=next;
       for(let k=0;k<8;k++){
         const mid=(lo+hi)/2;
-        if(walkPointBlocked(walkCamera.x,walkCamera.z,WALK_BODY_HEIGHT+mid))hi=mid;else lo=mid;
+        if(walkPointBlocked(walkCamera.x,walkCamera.z,height+mid,mid))hi=mid;else lo=mid;
       }
       next=lo;walkVerticalSpeed=0;
     }
@@ -921,6 +1014,7 @@ function updateWalkJump(dt){
 }
 function updateWalkMovement(now){
   if(!walkMode)return;
+  walkMoving=false;
   const dt=walkLastFrame?Math.min(.05,Math.max(0,(now-walkLastFrame)/1000)):0;
   walkLastFrame=now;
   if(!dt)return;
@@ -938,6 +1032,73 @@ function updateWalkMovement(now){
   const dx=(f*Math.cos(yaw)-r*Math.sin(yaw))*WALK_MOVE_SPEED*factor*dt;
   const dz=(f*Math.sin(yaw)+r*Math.cos(yaw))*WALK_MOVE_SPEED*factor*dt;
   moveWalkCamera(dx,dz);
+}
+function walkCameraLimit(anchor,dir,distance){
+  const pad=.12;
+  let limit=distance;
+  const bounds=[[-room.w/2+pad,room.w/2-pad],[pad,room.h-pad],[-room.d/2+pad,room.d/2-pad]];
+  for(let i=0;i<3;i++){
+    if(dir[i]>1e-8)limit=Math.min(limit,(bounds[i][1]-anchor[i])/dir[i]);
+    else if(dir[i]<-1e-8)limit=Math.min(limit,(bounds[i][0]-anchor[i])/dir[i]);
+  }
+  if(limit<=0)return 0;
+  for(const o of objects){
+    if(!isObjectEffectivelyVisible(o))continue;
+    const col=getWalkObjectCollision(o);if(!col?.boxes?.length)continue;
+    const [cx,cz]=roomToWorld(o.x,o.z),c=Math.cos(o.yaw||0),s=Math.sin(o.yaw||0);
+    const ax=anchor[0]-cx,az=anchor[2]-cz;
+    const ro=[ax*c-az*s,anchor[1],ax*s+az*c],rd=[dir[0]*c-dir[2]*s,dir[1],dir[0]*s+dir[2]*c];
+    const sx=col.normalized?o.w:1,sy=col.normalized?o.h:1,sz=col.normalized?o.d:1;
+    for(const b of col.boxes){
+      const lo=[b.minX*sx-pad,b.minY*sy-pad,b.minZ*sz-pad],hi=[b.maxX*sx+pad,b.maxY*sy+pad,b.maxZ*sz+pad];
+      let near=0,far=limit;
+      for(let i=0;i<3&&near<=far;i++){
+        if(Math.abs(rd[i])<1e-8){if(ro[i]<lo[i]||ro[i]>hi[i])near=Infinity;}
+        else{const a=(lo[i]-ro[i])/rd[i],z=(hi[i]-ro[i])/rd[i];near=Math.max(near,Math.min(a,z));far=Math.min(far,Math.max(a,z));}
+      }
+      if(near<=far&&far>=0)limit=Math.min(limit,Math.max(0,near-.025));
+    }
+  }
+  return Math.max(0,limit);
+}
+function updateWalkThirdCamera(now,instant=false){
+  if(walkCamera.view!=="third"){walkThirdPose=null;walkFollowTime=0;walkFollowDirection=null;return;}
+  const feet=walkCamera.footY||0,body=walkBodyHeight();
+  const cp=Math.cos(walkCamera.pitch),sp=Math.sin(walkCamera.pitch),cy=Math.cos(walkCamera.yaw),sy=Math.sin(walkCamera.yaw);
+  const anchor=[walkCamera.x,feet+body*.75,walkCamera.z];
+  const raw=[-cy*cp,.18-sp,-sy*cp],len=Math.hypot(...raw),ideal=raw.map(v=>v/len);
+  let desired=ideal,roomBehind=walkCameraLimit(anchor,ideal,WALK_THIRD_DISTANCE);
+  // Near a wall (including the doorway spawn), choose a safe side/upper shoulder
+  // instead of making third-person indistinguishable from first-person.
+  if(roomBehind<1.15){
+    for(const a of [1.05,-1.05,1.45,-1.45]){
+      const y=walkCamera.yaw+a,v=[-Math.cos(y)*cp,.28-sp,-Math.sin(y)*cp],n=Math.hypot(...v),d=v.map(k=>k/n);
+      const safe=walkCameraLimit(anchor,d,WALK_THIRD_DISTANCE);
+      if(safe>roomBehind+.20){desired=d;roomBehind=safe;}
+    }
+    if(roomBehind<1.10){
+      const v=[-cy*.25,.96,-sy*.25],n=Math.hypot(...v),d=v.map(k=>k/n);
+      if(walkCameraLimit(anchor,d,WALK_THIRD_DISTANCE)>roomBehind+.20)desired=d;
+    }
+  }
+  const dt=walkFollowTime?Math.max(0,Math.min(.05,(now-walkFollowTime)/1000)):0;walkFollowTime=now;
+  const blend=instant||!walkFollowDirection?1:Math.min(1,dt*9);
+  const mixed=walkFollowDirection?desired.map((v,i)=>v*blend+walkFollowDirection[i]*(1-blend)):desired;
+  const m=Math.hypot(...mixed),dir=m>1e-5?mixed.map(v=>v/m):desired;walkFollowDirection=dir;
+  const safe=walkCameraLimit(anchor,dir,WALK_THIRD_DISTANCE);
+  walkFollowDistance=instant?safe:Math.min(safe,walkFollowDistance+dt*6);
+  if(walkFollowDistance<.70){
+    const eye=[walkCamera.x,feet+walkEyeHeight(),walkCamera.z];
+    walkThirdPose={position:eye,target:[eye[0]+cy*cp,eye[1]+sp,eye[2]+sy*cp],fov:75,near:.045,far:120,avatar:false};
+  }else{
+    const position=anchor.map((v,i)=>v+dir[i]*walkFollowDistance);
+    walkThirdPose={position,target:anchor,fov:67,near:.06,far:120,avatar:true};
+  }
+}
+function toggleWalkPerspective(){
+  if(!walkInputActive())return;
+  walkCamera.view=walkCamera.view==="third"?"first":"third";
+  updateWalkThirdCamera(performance.now(),true);updateWalkPostureUI();
 }
 function updateWalkLook(dx,dy){
   if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
@@ -970,7 +1131,7 @@ function clearWalkDrag(){
 }
 function clearWalkInput(ground=false){
   walkKeys.clear();walkCrouchKeys.clear();walkJumpHeld=false;clearWalkDrag();clearWalkLook();
-  if(ground){resetWalkJump();walkLastFrame=0;}
+  if(ground){walkLastFrame=0;walkMoving=false;} // Pause preserves foot/support and the airborne state.
 }
 function walkPlainTarget(e){return !e.isComposing&&!e.metaKey&&!e.altKey&&!e.target?.closest?.("input,textarea,select,button,[contenteditable]");}
 function walkCrouchKey(e){
@@ -1005,7 +1166,7 @@ function updateWalkLockUI(){
   $("#walkCaptureBtn").hidden=!dragging;
   $("#walkMouseState").textContent=locked?"鼠标已锁定":dragging?"兼容拖动模式":pending?"等待浏览器锁定":"鼠标未锁定 · 漫游暂停";
   $("#walkLockReason").textContent=walkLockReason||"点击下方按钮恢复漫游，鼠标将隐藏并显示固定中心准星。";
-  $("#walkMouseHelp").textContent=locked?"Ctrl 按住下蹲，松开起身；可配方向键蹲走，C 可配 WASD。ESC 解锁并暂停。":dragging?"按住左键或触摸拖动；Ctrl 或 C 按住下蹲，松开起身。":"点击锁定鼠标后使用 WASD 行走，空格跳跃。";
+  $("#walkMouseHelp").textContent=locked?"Space 可跳上低平台和桌面。Ctrl 配方向键蹲走，C 配 WASD。V 切换第一/第三人称。ESC 暂停。":dragging?"按住左键或触摸拖动；Ctrl / C 下蹲，V 切换视角。":"点击锁定鼠标后使用 WASD 行走，空格跳跃。";
 }
 function pauseWalkInput(reason,release=true){
   ++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);
@@ -1053,7 +1214,8 @@ function startWalkthrough(e){
   const doorZ=doorCenters[Math.max(0,Math.min(1,doorIndex))];
   walkReturnCamera={...camera,target:[...camera.target]};
   walkCollisionCache=new WeakMap();
-  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT};walkCrouchBlocked=false;
+  walkCamera={x:-room.w/2+.58,z:doorZ,yaw:0,pitch:-.035,footY:0,bodyHeight:WALK_BODY_HEIGHT,grounded:true,view:"first"};walkCrouchBlocked=false;
+  resetWalkJump();walkThirdPose=null;walkFollowDistance=WALK_THIRD_DISTANCE;walkFollowTime=0;walkFollowDirection=null;walkStride=0;walkMoving=false;
   clearWalkInput(true);clearWalkLockTimer();walkInputMode="paused";walkLockReason="";
   if(pumpEditState)exitPumpEditMode();
   walkMode=true;
@@ -1067,7 +1229,7 @@ function startWalkthrough(e){
 }
 function exitWalkthrough(){
   if(!walkMode)return;
-  walkMode=false;++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);walkInputMode="paused";
+  walkMode=false;++walkLockRequest;clearWalkLockTimer();clearWalkInput(true);walkInputMode="paused";walkThirdPose=null;walkFollowTime=0;resetWalkJump();
   if(document.pointerLockElement===canvas)document.exitPointerLock();
   $(".app").classList.remove("walk-mode","walk-pointer-locked","walk-dragging","walk-drag-enabled");
   $("#walkHud").hidden=true;$("#walkIntro").hidden=true;
@@ -4129,6 +4291,36 @@ function resize(){
   overlayDpr=dpr;measureCtx.setTransform(dpr,0,0,dpr,0,0);
   gl.viewport(0,0,w,h);aspect=w/h;
 }
+function drawWalkAvatar(){
+  if(walkCamera.view!=="third"||!walkThirdPose?.avatar)return;
+  const feet=walkCamera.footY||0,h=walkBodyHeight(),c=Math.cos(walkCamera.yaw),s=Math.sin(walkCamera.yaw);
+  const bend=(WALK_BODY_HEIGHT-h)/(WALK_BODY_HEIGHT-WALK_CROUCH_HEIGHT);
+  const hipY=.88-.39*bend,hipF=-.12*bend,shoulderY=h-.32,headY=h-.130;
+  const swing=walkMoving&&walkIsGrounded()?Math.sin(walkStride)*.13:0;
+  const pos=(side,y,fwd)=>[walkCamera.x-side*s+fwd*c,feet+y,walkCamera.z+side*c+fwd*s];
+  const sphereAt=(p,w,h,d,color)=>drawMesh(sphere,modelMatrix(p[0],p[1],p[2],w,h,d),color);
+  const limb=(a,b,r,color)=>{
+    const d=b.map((v,i)=>v-a[i]),l=Math.hypot(...d);if(l<1e-5)return;
+    const y=d.map(v=>v/l),ref=Math.abs(y[2])>.95?[1,0,0]:[0,0,1],x=normalize(cross(y,ref)),z=cross(x,y);
+    const mid=a.map((v,i)=>(v+b[i])/2);
+    drawMesh(cylinder,new Float32Array([x[0]*r,x[1]*r,x[2]*r,0,y[0]*l,y[1]*l,y[2]*l,0,z[0]*r,z[1]*r,z[2]*r,0,...mid,1]),color);
+  };
+  const yaw=Math.PI/2-walkCamera.yaw,uniform="#3c647e",pants="#293e52",skin="#d9b59a",shoe="#303a43";
+  const hip=pos(0,hipY,hipF),top=pos(0,shoulderY,.025*bend);
+  // Rounded jacket, collar and head; body is attached to the true foot position, not a second scene object.
+  const torso=pos(0,(hipY+shoulderY)/2,(hipF+.025*bend)/2);
+  drawBox(...torso,.34,Math.max(.22,shoulderY-hipY+.07),.23,uniform,yaw);
+  sphereAt(pos(0,headY,.035*bend),.205,.230,.190,skin);
+  sphereAt(pos(0,h-.043,.018*bend),.208,.084,.196,"#344453");
+  limb(top,pos(0,headY-.070,.025*bend),.050,skin); drawBox(...pos(0,shoulderY+.018,.025*bend),.17,.045,.165,"#2f4d64",yaw);
+  for(const side of [-1,1]){
+    const ff=swing*side,knee=pos(side*.102,.44-.14*bend,.15*bend+ff*.45),ankle=pos(side*.105,.075,ff),start=pos(side*.10,hipY,hipF);
+    limb(start,knee,.078,pants);sphereAt(knee,.14,.14,.14,pants);limb(knee,ankle,.062,pants);
+    drawBox(...pos(side*.105,.045,.055+ff),.145,.09,.25,shoe,yaw);
+    const shoulder=pos(side*.153,shoulderY-.02,.015*bend),elbow=pos(side*.167,shoulderY-.24,.04+.08*bend-ff),hand=pos(side*.174,shoulderY-.46,.06+.12*bend-ff);
+    sphereAt(shoulder,.108,.108,.108,uniform);limb(shoulder,elbow,.050,uniform);sphereAt(elbow,.096,.096,.096,uniform);limb(elbow,hand,.041,uniform);sphereAt(hand,.084,.100,.075,skin);
+  }
+}
 function drawSceneFrame(){
   try{
     resize();updateCamera();
@@ -4146,11 +4338,12 @@ function drawSceneFrame(){
         try{if(cadObjectReady(o))drawFrontMarker(o);if(selectedIds.includes(o.id)){if(o.type==="shelf"&&showRackLayerMarkers&&labLayoutEditing())drawRackLayerGuides(o);drawSelection(o)}}catch(e){console.error("Object overlay failed:",o.id,e)}
       }
     });
+    if(walkMode&&walkCamera.view==="third"){shading?.setScope?.("avatar");drawWalkAvatar();}
     if(!walkMode)drawDimensionOverlay();
   }catch(e){console.error("Scene render failed:",e)}
 }
 function render(now=0){
-  if(walkMode)updateWalkMovement(now);
+  if(walkMode){updateWalkMovement(now);if(walkInputActive()||!walkThirdPose)updateWalkThirdCamera(now);else walkFollowTime=now;}
   const bridge=window.__LABSPACE_THREE_BRIDGE__;
   if(realisticRendering&&bridge){
     try{
@@ -4741,6 +4934,7 @@ document.addEventListener("keydown",e=>{
     // Ctrl+W/S/D/A and Ctrl+F5 are browser shortcuts. Arrow keys work while Ctrl
     // is physically held; C can be held with WASD without a browser shortcut.
     if(e.ctrlKey&&!(key.startsWith("arrow")&&[...walkCrouchKeys].some(k=>k.startsWith("Control"))))return;
+    if(key==="v"){e.preventDefault();if(!e.repeat)toggleWalkPerspective();return;}
     if(e.code==="Space"||key===" "){
       e.preventDefault();if(!e.repeat)requestWalkJump();return;
     }
@@ -5140,7 +5334,7 @@ function captureStockView(){
   return {camera:structuredClone(camera),viewMode,zone:activeZoneFocus,zoneRestore:structuredClone(zoneFocusRestoreState),
     selectedId,selectedIds:[...selectedIds],pumpEditState:structuredClone(pumpEditState),measured:uiMeasuredObjectId,
     inventoryTarget:structuredClone(inventoryTarget),boxId:stockBox?.id||'',place:stockTarget.dataset.place||'',
-    stockVisible:!stockActions.hidden,walk:walkMode,walkCamera:structuredClone(walkCamera),walkReturn:structuredClone(walkReturnCamera),
+    stockVisible:!stockActions.hidden,walk:walkMode,walkCamera:structuredClone(walkCamera),walkVerticalSpeed,walkReturn:structuredClone(walkReturnCamera),
     scrollX:window.scrollX,scrollY:window.scrollY};
 }
 function restoreStockView(saved){
@@ -5151,7 +5345,7 @@ function restoreStockView(saved){
   uiMeasuredObjectId=saved.measured;inventoryTarget=structuredClone(saved.inventoryTarget);
   stockBox=stockMap.slots.find(b=>b.id===saved.boxId)||null;stockTarget.dataset.place=saved.place;
   showStockActions(saved.stockVisible);
-  if(saved.walk&&walkMode){walkCamera=structuredClone(saved.walkCamera);walkReturnCamera=structuredClone(saved.walkReturn);clearWalkInput(true);}
+  if(saved.walk&&walkMode){walkCamera=structuredClone(saved.walkCamera);walkVerticalSpeed=saved.walkVerticalSpeed||0;walkReturnCamera=structuredClone(saved.walkReturn);clearWalkInput(true);}
   document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===viewMode));
   updateSelectionUI();
   window.scrollTo(saved.scrollX,saved.scrollY);

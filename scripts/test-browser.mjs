@@ -240,7 +240,7 @@ try {
  await page.waitForFunction(()=>labStock.viewState().walkCamera.footY===0,null,{timeout:45000});
  await page.waitForTimeout(300);assert.equal((await pose()).footY,0);
  const trace=await page.evaluate(()=>window.__walkJumpTrace.slice());
- const apex=Math.max(...trace);assert(apex>.20&&apex<.31,"bounded jump apex");
+ const apex=Math.max(...trace);assert(apex>.99&&apex<1.04,"bounded virtual jump apex");
  await page.keyboard.up("Space");await page.keyboard.press("Space");
  await page.waitForFunction(()=>labStock.viewState().walkCamera.footY>.02,null,{timeout:45000});
  await page.waitForFunction(()=>labStock.viewState().walkCamera.footY===0,null,{timeout:45000});
@@ -272,6 +272,52 @@ try {
  if(await page.evaluate(()=>Boolean(document.pointerLockElement))){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
  await page.locator('#walkExitBtn').click();
  const walkthroughQA={locked:lockedWalk,relocked,drag:true,deniedPauses:true,freeMotionIgnored:true,eye:1.56,crouchEye:1.06,crouchBody:1.2,dualControl:true,crouchJumpRejected:true,browserCtrlF5Preserved:true,apex,landing:true,wall:true};
+
+
+ // Follow the real aisle from the original walkthrough entrance. No test-only pose
+ // setter: the public keyboard controls alone must reach and land on both original surfaces.
+ await page.locator('#walkthroughBtn').click();await page.locator('#walkStartBtn').click();
+ await page.waitForFunction(()=>labspaceStatus().walk&&!document.querySelector('#walkResumeBtn').disabled);
+ if(!await page.evaluate(()=>!!document.pointerLockElement))await page.locator('#walkDragBtn').click();
+ const moveAxis=async(key,axis,goal,sign)=>{
+   await page.keyboard.down(key);try{
+     await page.waitForFunction(({axis,goal,sign})=>sign*(labStock.viewState().walkCamera[axis]-goal)>=0,{axis,goal,sign},{timeout:18000});
+   }finally{await page.keyboard.up(key);}
+ };
+ const jumpTo=async goal=>{
+   await page.keyboard.down("w");try{
+     await page.keyboard.press("Space");
+     await page.waitForFunction(goal=>labStock.viewState().walkCamera.x>=goal,goal,{timeout:12000});
+   }finally{await page.keyboard.up("w");}
+ };
+ const landAt=async(height,support)=>{
+   await page.waitForFunction(({height,support})=>{const a=labStock.viewState().walkCamera;return a.grounded&&a.support===support&&Math.abs(a.footY-height)<.003;},{height,support},{timeout:12000});
+   return pose();
+ };
+ await moveAxis("w","x",-2.50,1);await moveAxis("d","z",2.47,1);
+ await jumpTo(-1.30);
+ const blueTop=await landAt(.55,"pump-platform-black-deck");
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="third"&&window.__qaWalkRendered?.avatar===true);
+ const blueThird=await pose();assert.equal(blueThird.footY,blueTop.footY);assert.equal(blueThird.x,blueTop.x);assert.equal(blueThird.z,blueTop.z);
+ await page.keyboard.down("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.20);assert.equal((await pose()).footY,blueTop.footY);
+ await page.keyboard.up("c");await page.waitForFunction(()=>labStock.viewState().walkCamera.bodyHeight===1.70);
+ await page.keyboard.press("Space");await page.waitForFunction(()=>labStock.viewState().walkCamera.footY>1.4);await landAt(.55,"pump-platform-black-deck");
+ if(await page.evaluate(()=>!!document.pointerLockElement)){
+   await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);
+   assert.equal((await pose()).footY,blueTop.footY);
+   await page.locator('#walkResumeBtn').click();await page.waitForFunction(()=>!!document.pointerLockElement);
+ }
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first");
+ await moveAxis("s","x",-2.58,-1);await landAt(0,"floor");
+ await moveAxis("a","z",-1.64,-1);await moveAxis("w","x",-.10,1);await jumpTo(.50);
+ const deskTop=await landAt(.80,"computer-desk");
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="third"&&window.__qaWalkRendered?.avatar===true);
+ assert.equal((await pose()).footY,deskTop.footY);
+ await page.keyboard.press("v");await page.waitForFunction(()=>labStock.viewState().walkCamera.view==="first");
+ await moveAxis("s","x",-.10,-1);await landAt(0,"floor");
+ if(await page.evaluate(()=>!!document.pointerLockElement)){await page.keyboard.press("Escape");await page.waitForFunction(()=>!document.pointerLockElement);}
+ await page.locator('#walkExitBtn').click();
+ walkthroughQA.platforms={blue:blueTop.footY,desk:deskTop.footY,repeat:true,crouch:true,drop:true,third:true};
 
  // Test the real wheel input through the shared orbit camera used by both renderers.
  await page.evaluate(()=>{
